@@ -29,6 +29,8 @@ pub fn run() {
             commands::plugins_list,
             commands::plugins_folders,
             commands::plugins_install,
+            commands::programs_install,
+            commands::programs_dotnet,
             commands::open_prefix_folder,
             commands::apply_display_fix,
             commands::fonts_check,

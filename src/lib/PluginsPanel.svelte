@@ -136,7 +136,7 @@
     <div class="add-body">
       Drop plugin files, VST3 plugins, UXP plugins (.ccx), extension packages (.zxp), scripts or a vendor's installer here, or choose them.
       Neutron puts each where its Windows installer would. Close the Adobe apps before running an installer,
-      and restart an app to load what you added.
+      and restart an app to load what you added. A whole program goes in from All apps, under Programs.
     </div>
     <div class="add-actions">
       <button class="pp-primary" onclick={pickFiles} disabled={busy}>Choose files…</button>

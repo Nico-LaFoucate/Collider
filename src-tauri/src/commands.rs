@@ -224,6 +224,18 @@ pub async fn plugins_install(prefix: String, files: Vec<String>, app: Option<Str
     off_main(move || crate::neutron::plugins_install(&prefix, &files, app.as_deref()).map_err(estr)).await
 }
 
+/// All apps tab: install a Windows program into the prefix; waits for its installer to finish.
+#[tauri::command]
+pub async fn programs_install(prefix: String, file: String) -> Result<Value, String> {
+    off_main(move || crate::neutron::programs_install(&prefix, &file).map_err(estr)).await
+}
+
+/// All apps tab: add Microsoft .NET Framework 4.8 to the prefix; runs for a few minutes.
+#[tauri::command]
+pub async fn programs_dotnet(prefix: String) -> Result<Value, String> {
+    off_main(move || crate::neutron::programs_dotnet(&prefix).map_err(estr)).await
+}
+
 #[tauri::command]
 pub async fn open_prefix_folder(path: String) -> Result<(), String> {
     off_main(move || crate::neutron::open_prefix_folder(&path).map_err(estr)).await

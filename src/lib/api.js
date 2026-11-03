@@ -82,6 +82,18 @@ export async function pluginsInstall(prefix, files, app = null) {
 }
 
 /** Show a folder inside a prefix in the file manager (created first if it does not exist yet). */
+/** All apps tab: run a program's installer (.exe/.msi) in the prefix; resolves to {ok, programs, note} once the
+ *  installer has finished. The programs then come back from listApps() as `programs`. */
+export async function programsInstall(prefix, file) {
+  return await invoke("programs_install", { prefix, file });
+}
+
+/** All apps tab: add Microsoft .NET Framework 4.8 to the prefix (offered when a program's `needs_dotnet` is "4.8" and
+ *  listApps()'s `dotnet48` is false). Resolves to {ok, status} after a few minutes. */
+export async function programsDotnet(prefix) {
+  return await invoke("programs_dotnet", { prefix });
+}
+
 export async function openPrefixFolder(path) {
   return await invoke("open_prefix_folder", { path });
 }
@@ -117,7 +129,8 @@ export async function applyDisplayFix(prefix) {
 // launchPremiere/isPremiereAlive/cleanExit/forceQuit/currentStep wrappers are gone with it.
 
 /** The app catalog + install status for a prefix.
- *  Returns { apps: [ { id, name, accent, export, installed, exe }, ... ] }. */
+ *  Returns { apps: [ { id, name, accent, export, installed, exe }, ... ], programs: [ same, kind: "program" ] }.
+ *  A program's id (`program-<id>`) launches and closes through the same commands as an app's. */
 export async function listApps(prefix) {
   return await invoke("list_apps", { prefix });
 }

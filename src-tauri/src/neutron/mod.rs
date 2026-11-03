@@ -276,6 +276,34 @@ pub fn plugins_install(prefix: &str, files: &[String], app: Option<&str>) -> any
     run_json_status(&args).map_err(needs_plugins_cli)
 }
 
+/// All apps tab: run a program's installer in the prefix (`neutron programs install`). The engine waits for the
+/// installer, then records each program it put in the Start menu and gives it a menu entry: `{ok, programs: [{id,
+/// name, ...}], note?}`. Nothing added comes back as an error carrying the engine's reason. The programs then show in
+/// `apps` (`programs: [...]`), where they launch and close like an app.
+pub fn programs_install(prefix: &str, file: &str) -> anyhow::Result<Value> {
+    run_json_status(&["programs", "install", "--prefix", prefix, file]).map_err(|e| {
+        if e.to_string().contains("invalid choice: 'programs'") {
+            anyhow!("This needs Neutron 1.0.0-beta.39 or newer. Update Neutron in Preferences, then try again.")
+        } else {
+            e
+        }
+    })
+}
+
+/// All apps tab: add Microsoft .NET Framework 4.8 to the prefix (`neutron programs dotnet`, C169), offered when a program
+/// in it needs it (`apps` gives `needs_dotnet` per program and `dotnet48` for the prefix). Downloads about 120 MB from
+/// Microsoft and runs for a few minutes: `{ok, status: "installed"|"present", ...}`; a failure comes back as an
+/// error carrying the engine's reason (the Adobe apps or a program still open, a failed download or install).
+pub fn programs_dotnet(prefix: &str) -> anyhow::Result<Value> {
+    run_json_status(&["programs", "dotnet", "--prefix", prefix]).map_err(|e| {
+        if e.to_string().contains("invalid choice: 'dotnet'") {
+            anyhow!("This needs Neutron 1.0.0-beta.39 or newer. Update Neutron in Preferences, then try again.")
+        } else {
+            e
+        }
+    })
+}
+
 /// Open a folder of a Neutron prefix in the file manager, creating it first (a plugin folder exists only
 /// once something was installed into it). Only folders inside a prefix's drive_c are opened.
 pub fn open_prefix_folder(path: &str) -> anyhow::Result<()> {

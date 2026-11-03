@@ -134,7 +134,7 @@
     {/if}
     <div class="head-text">
       <div class="app-name">{app.name}</div>
-      <div class="app-ver">{app.version ? `${app.version} · GPU` : "GPU"}</div>
+      <div class="app-ver">{app.kind === "program" ? "Windows program" : app.version ? `${app.version} · GPU` : "GPU"}</div>
     </div>
   </div>
 

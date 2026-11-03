@@ -4,7 +4,7 @@
            importIconSet, versions, neutronSetup, neutronUninstall, appimagePath,
            mudhutApps, installApp, workingPrefix,
            listPrefixes, discoverPrefixes, addPrefix, removePrefix, renamePrefix,
-           selectPrefix, provisionPrefix, fontsCheck, fontsRepair } from "$lib/api.js";
+           selectPrefix, provisionPrefix, fontsCheck, fontsRepair, programsInstall, programsDotnet } from "$lib/api.js";
   import AppCard from "$lib/AppCard.svelte";
   import { versionChoice, untestedOnlyChoice, UNTESTED_HELP } from "$lib/install-choice.js";
   import UpdateDialog from "$lib/UpdateDialog.svelte";
@@ -76,6 +76,12 @@
         ? "Neutron is updating. If you close Collider now, the update stops partway."
         : "Neutron is being set up. If you close Collider now, setup stops partway.");
     }
+    if (progInstall.running) {
+      jobs.push(`${progInstall.name} is installing a program. Close Collider after its installer finishes.`);
+    }
+    if (dotnetJob.running) {
+      jobs.push("Microsoft .NET Framework 4.8 is being added to this prefix. If you close Collider now, it stops partway.");
+    }
     if (provisioning) {
       const name = prefixes.find((p) => p.path === provisioning)?.name ?? provisioning;
       jobs.push(`“${name}” is being provisioned. If you close Collider now, provisioning stops ` +
@@ -125,6 +131,13 @@
   let health = $state(null);      // doctor result
   let error = $state(null);
   let apps = $state([]);          // installed apps from listApps() → one card each
+  // The other Windows programs in the prefix (`neutron programs`), shown beneath the Adobe apps (C166).
+  let programs = $state([]);
+  let progInstall = $state({ running: false, name: null, msg: null, err: null });
+  // Microsoft .NET Framework 4.8, added to the prefix only when asked (C169): offered when a program needs it.
+  let dotnet48 = $state(false);
+  let dotnetJob = $state({ running: false, msg: null, err: null });
+  let dotnetNeeded = $derived(dotnet48 ? [] : programs.filter((p) => p.needs_dotnet === "4.8").map((p) => p.name));
   let refreshing = $state(false); // header Refresh button state
 
   // --- view switching + Preferences (settings) ---
@@ -765,6 +778,40 @@
     } catch (e) { error = String(e); }
   }
 
+  // All apps → Programs → "Install a program…": `neutron programs install` with the chosen installer. The engine
+  // waits for the installer's own window, so this stays busy until the user has finished it there.
+  async function installProgram() {
+    const picked = await open({ multiple: false, directory: false, title: "Choose a program's Windows installer",
+                                filters: [{ name: "Windows installers", extensions: ["exe", "msi", "EXE", "MSI"] }] });
+    const file = Array.isArray(picked) ? picked[0] : picked;
+    if (!file) return;
+    progInstall = { running: true, name: file.split("/").pop(), msg: null, err: null };
+    try {
+      const r = await programsInstall(prefix, file);
+      const names = (r.programs ?? []).map((x) => x.name);
+      progInstall = { running: false, name: null, err: null,
+                      msg: `${joinNames(names)} ${names.length === 1 ? "is" : "are"} installed.` + (r.note ? ` ${r.note}` : "") };
+    } catch (e) {
+      progInstall = { running: false, name: null, msg: null, err: String(e) };
+    } finally {
+      await refresh();
+    }
+  }
+
+  // All apps → Programs → "Add .NET Framework 4.8": `neutron programs dotnet`. Microsoft's installers run silently,
+  // so there is nothing to click; it takes a few minutes.
+  async function addDotnet() {
+    dotnetJob = { running: true, msg: null, err: null };
+    try {
+      await programsDotnet(prefix);
+      dotnetJob = { running: false, err: null, msg: "Microsoft .NET Framework 4.8 is now in this prefix." };
+    } catch (e) {
+      dotnetJob = { running: false, msg: null, err: String(e) };
+    } finally {
+      await refresh();
+    }
+  }
+
   async function refresh() {
     error = null;
     refreshing = true;
@@ -777,6 +824,8 @@
       try { health = await doctor(prefix); } catch (e) { health = null; }
       const cat = await listApps(prefix);          // the app catalog + install status
       apps = (cat?.apps ?? []).filter((a) => a.installed);
+      programs = cat?.programs ?? [];
+      dotnet48 = cat?.dotnet48 ?? false;
       // Re-read what Mud Hut says about this prefix too (locally, Adobe is not contacted): which
       // apps are open decides whether Update is offered, and an app closed outside Collider
       // would otherwise keep "Close … first" until the next scheduled check.
@@ -985,6 +1034,46 @@
       {/each}
       {#if apps.length === 0}
         <div class="empty-apps">No apps detected in this prefix — hit ↻ Refresh.</div>
+      {/if}
+    </section>
+    <!-- The other Windows programs in this prefix, in their own section beneath the Adobe apps (C166). Each card
+         launches and closes its program the way an app's card does. -->
+    <section class="programs">
+      <div class="programs-head">
+        <div class="programs-title">Programs</div>
+        <button class="ghost" onclick={installProgram} disabled={progInstall.running}>
+          {progInstall.running ? "Installing…" : "Install a program…"}</button>
+      </div>
+      {#if progInstall.running}
+        <div class="programs-note">Running {progInstall.name}. Finish it in its own window; this waits until it is done.</div>
+      {:else if progInstall.err}
+        <div class="banner err">{progInstall.err}</div>
+      {:else if progInstall.msg}
+        <div class="programs-note ok">{progInstall.msg}</div>
+      {/if}
+      {#if dotnetJob.running}
+        <div class="programs-note">Adding Microsoft .NET Framework 4.8. This takes a few minutes; keep Collider open.</div>
+      {:else if dotnetJob.err}
+        <div class="banner err">{dotnetJob.err}</div>
+      {:else if dotnetJob.msg}
+        <div class="programs-note ok">{dotnetJob.msg}</div>
+      {/if}
+      {#if dotnetNeeded.length && !dotnetJob.running}
+        <div class="programs-dotnet">
+          <span>{dotnetNeeded.length > 3 ? `${dotnetNeeded.slice(0, 2).join(", ")} and ${dotnetNeeded.length - 2} more`
+                 : joinNames(dotnetNeeded)} {dotnetNeeded.length === 1 ? "needs" : "need"} Microsoft .NET Framework 4.8,
+            which Windows has built in. Add it to this prefix: about 120 MB from Microsoft, a few minutes.</span>
+          <button class="ghost" onclick={addDotnet}>Add .NET Framework 4.8</button>
+        </div>
+      {/if}
+      {#if programs.length}
+        <div class="grid">
+          {#each programs as app (app.id)}
+            <AppCard {app} {prefix} {info} {neutronBusy} onexit={onAppExit} />
+          {/each}
+        </div>
+      {:else if !progInstall.running}
+        <div class="programs-empty">No other programs in this prefix yet.</div>
       {/if}
     </section>
     {/if}
@@ -1770,6 +1859,19 @@
 
   .grid { padding: 22px; display: grid; grid-template-columns: repeat(auto-fill, 250px); gap: 14px; justify-content: start; }
   .empty-apps { padding: 22px; color: rgba(255,255,255,0.4); font-size: 12.5px; }
+  /* Programs: their own section beneath the Adobe apps. */
+  .programs { margin: 0 22px 22px; padding-top: 18px; border-top: 1px solid rgba(255,255,255,0.06); }
+  .programs-head { display: flex; align-items: center; gap: 12px; }
+  .programs-title { flex: 1; font-size: 13px; font-weight: 600; color: rgba(255,255,255,0.75); }
+  .programs .grid { padding: 14px 0 0; }
+  .programs .banner { margin: 10px 0 0; }
+  .programs-note { margin-top: 10px; font-size: 11.5px; color: rgba(255,255,255,0.55); line-height: 1.45; }
+  .programs-note.ok { color: #6fe3b0; }
+  .programs-empty { margin-top: 10px; font-size: 12px; color: rgba(255,255,255,0.4); }
+  .programs-dotnet { margin-top: 10px; display: flex; align-items: center; gap: 12px; padding: 10px 12px;
+    border-radius: 8px; background: rgba(255,255,255,0.04); font-size: 11.5px; color: rgba(255,255,255,0.7);
+    line-height: 1.45; }
+  .programs-dotnet span { flex: 1; }
   /* The app-card styles (card / badge / pills / launch button / force-quit menu)
      now live in src/lib/AppCard.svelte, tinted per app. */
 
