@@ -283,7 +283,7 @@ pub fn plugins_install(prefix: &str, files: &[String], app: Option<&str>) -> any
 pub fn programs_install(prefix: &str, file: &str) -> anyhow::Result<Value> {
     run_json_status(&["programs", "install", "--prefix", prefix, file]).map_err(|e| {
         if e.to_string().contains("invalid choice: 'programs'") {
-            anyhow!("This needs Neutron 1.0.0-beta.39 or newer. Update Neutron in Preferences, then try again.")
+            anyhow!("This needs Neutron 1.0.0-beta.44 or newer. Update Neutron in Preferences, then try again.")
         } else {
             e
         }
@@ -297,7 +297,7 @@ pub fn programs_install(prefix: &str, file: &str) -> anyhow::Result<Value> {
 pub fn programs_dotnet(prefix: &str) -> anyhow::Result<Value> {
     run_json_status(&["programs", "dotnet", "--prefix", prefix]).map_err(|e| {
         if e.to_string().contains("invalid choice: 'dotnet'") {
-            anyhow!("This needs Neutron 1.0.0-beta.39 or newer. Update Neutron in Preferences, then try again.")
+            anyhow!("This needs Neutron 1.0.0-beta.44 or newer. Update Neutron in Preferences, then try again.")
         } else {
             e
         }
