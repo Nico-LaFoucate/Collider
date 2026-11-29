@@ -406,6 +406,11 @@ fn fetch_command(script: &str, url: &str, out: &std::path::Path) -> Command {
 /// The CLI to run setup with: `neutron` on PATH, else the CLI from the neutron repo's latest
 /// GitHub release, downloaded to $XDG_DATA_HOME/neutron/bin/neutron and checked against that
 /// release's SHA256SUMS. `neutron setup` then links it onto PATH.
+///
+/// The release's SHA256SUMS is fetched first, and a CLI already at that path with the listed
+/// checksum is used as it is. Without that, "Install and continue" (setup again, after a first run
+/// stopped on missing system packages, before setup linked the CLI onto PATH) downloaded the same
+/// CLI a second time (Fedora 45 and Ubuntu 26.04 VMs, 2026-11-29).
 fn bootstrap_cli() -> anyhow::Result<String> {
     let on_path = Command::new("sh").args(["-c", "command -v neutron"]).output()
         .map(|o| o.status.success()).unwrap_or(false);
@@ -413,29 +418,53 @@ fn bootstrap_cli() -> anyhow::Result<String> {
         return Ok("neutron".into());
     }
     let dir = crate::core::xdg::data_home().context("no HOME")?.join("neutron/bin");
-    std::fs::create_dir_all(&dir)?;
-    let base = "https://github.com/Nico-LaFoucate/neutron/releases/latest/download";
-    let part = dir.join("neutron.part");
-    fetch(&format!("{base}/neutron"), &part)?;
+    let dest = cli_from_release("https://github.com/Nico-LaFoucate/neutron/releases/latest/download", &dir)?;
+    Ok(dest.to_string_lossy().into_owned())
+}
+
+/// `<dir>/neutron`, the CLI of the release at `base`: kept when it already has the checksum the
+/// release's SHA256SUMS lists, else downloaded and checked.
+fn cli_from_release(base: &str, dir: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
+    std::fs::create_dir_all(dir)?;
     let sums = dir.join("SHA256SUMS.part");
     fetch(&format!("{base}/SHA256SUMS"), &sums)?;
-    let want = std::fs::read_to_string(&sums)?.lines()
-        .filter_map(|l| l.split_once(char::is_whitespace))
-        .find(|(_, n)| n.trim().trim_start_matches('*') == "neutron")
-        .map(|(h, _)| h.to_lowercase())
+    let want = cli_checksum(&std::fs::read_to_string(&sums)?)
         .context("the release lists no checksum for the CLI")?;
     let _ = std::fs::remove_file(&sums);
-    let got = clean_command_for("sha256sum").arg(&part).output()?;
-    let got = String::from_utf8_lossy(&got.stdout).split_whitespace().next().unwrap_or("").to_string();
-    if got != want {
+    let dest = dir.join("neutron");
+    if sha256_of(&dest).as_deref() == Some(want.as_str()) {
+        return Ok(dest);
+    }
+    let part = dir.join("neutron.part");
+    fetch(&format!("{base}/neutron"), &part)?;
+    if sha256_of(&part).as_deref() != Some(want.as_str()) {
         let _ = std::fs::remove_file(&part);
         return Err(anyhow!("the downloaded Neutron CLI failed its checksum"));
     }
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&part, std::fs::Permissions::from_mode(0o755))?;
-    let dest = dir.join("neutron");
     std::fs::rename(&part, &dest)?;
-    Ok(dest.to_string_lossy().into_owned())
+    Ok(dest)
+}
+
+/// The CLI's checksum (lowercase hex) from a release's SHA256SUMS text.
+fn cli_checksum(sums: &str) -> Option<String> {
+    sums.lines()
+        .filter_map(|l| l.split_once(char::is_whitespace))
+        .find(|(_, n)| n.trim().trim_start_matches('*') == "neutron")
+        .map(|(h, _)| h.to_lowercase())
+}
+
+/// sha256sum of a file, or None when it is missing or unreadable.
+fn sha256_of(path: &std::path::Path) -> Option<String> {
+    if !path.is_file() {
+        return None;
+    }
+    let o = clean_command_for("sha256sum").arg(path).output().ok()?;
+    if !o.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&o.stdout).split_whitespace().next().map(str::to_string)
 }
 
 /// `neutron uninstall --yes [--delete-prefixes]`. The confirmation is Collider's dialog.
@@ -586,6 +615,40 @@ fn pid_from(v: &Value) -> anyhow::Result<u32> {
 mod tests {
     use super::*;
     use crate::mudhut::tests::write_executable;
+
+    #[test]
+    fn the_cli_is_downloaded_once_and_reused_while_the_release_is_the_same() {
+        // Fedora 45 + Ubuntu 26.04 VMs (2026-11-29): "Install and continue" downloaded the CLI again.
+        let tmp = std::env::temp_dir().join(format!("collider-cli-once-{}", std::process::id()));
+        let (rel, dir) = (tmp.join("release"), tmp.join("bin"));
+        std::fs::create_dir_all(&rel).unwrap();
+        let publish = |body: &[u8]| {
+            std::fs::write(rel.join("neutron"), body).unwrap();
+            let sum = sha256_of(&rel.join("neutron")).unwrap();
+            std::fs::write(rel.join("SHA256SUMS"), format!("{sum}  neutron\n")).unwrap();
+        };
+        let base = format!("file://{}", rel.display());
+        publish(b"cli one");
+        let dest = cli_from_release(&base, &dir).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"cli one");
+        // The second run only reads SHA256SUMS: with the CLI gone from the release it still works.
+        std::fs::remove_file(rel.join("neutron")).unwrap();
+        assert_eq!(cli_from_release(&base, &dir).unwrap(), dest);
+        // A new release (another checksum) is downloaded.
+        publish(b"cli two");
+        cli_from_release(&base, &dir).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"cli two");
+        // A CLI that does not match is replaced, and a download that does not match is refused.
+        std::fs::write(&dest, b"tampered").unwrap();
+        cli_from_release(&base, &dir).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"cli two");
+        std::fs::write(rel.join("SHA256SUMS"), format!("{}  neutron\n", "0".repeat(64))).unwrap();
+        std::fs::remove_file(&dest).unwrap();
+        let err = cli_from_release(&base, &dir).unwrap_err();
+        assert!(err.to_string().contains("failed its checksum"), "{err}");
+        assert_eq!(cli_checksum("ABC  *neutron\ndef  mudhut\n").as_deref(), Some("abc"));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 
     #[test]
     fn fetch_downloads_without_curl_and_names_a_failure() {
