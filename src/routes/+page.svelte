@@ -957,7 +957,7 @@
           Visual C++ runtimes and GDI+ from Microsoft, Microsoft's core fonts and d3dcompiler_47
           from public copies of Microsoft's original files (each checked against a pinned
           checksum), and Adobe's Creative Cloud package from Adobe. You may be asked for your
-          password: to install two system packages Neutron needs, if they're missing, and to turn on
+          password: to install the system packages Neutron needs, if any are missing, and to turn on
           ntsync, which makes the apps much faster.
         </div>
         {#if nrun.phase === "running"}
