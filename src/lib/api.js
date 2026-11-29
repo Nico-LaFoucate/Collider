@@ -285,6 +285,12 @@ export async function updateAdobeApps({ prefix, apps, to = null, allowUnverified
 
 /** Open a link (https: or mailto:) in the desktop's browser or mail app. Goes through Rust so the
  *  browser gets an activation token from this window and comes to the front (Collider#3). */
+// A folder chosen in GTK's folder dialog, or null when cancelled. Not the dialog plugin's open(): see
+// src-tauri/src/core/folder_picker.rs (a typed path got an extra letter from GTK's inline completion).
+export async function chooseFolder(title) {
+  return await invoke("choose_folder", { title });
+}
+
 export async function openLink(url) {
   return await invoke("open_link", { url });
 }

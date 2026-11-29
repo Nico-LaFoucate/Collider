@@ -17,6 +17,7 @@ pub fn run() {
             commands::prefix_info,
             commands::working_prefix,
             commands::open_link,
+            commands::choose_folder,
             commands::list_prefixes,
             commands::discover_prefixes,
             commands::add_prefix,

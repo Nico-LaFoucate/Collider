@@ -128,6 +128,13 @@ pub fn open_link(window: tauri::WebviewWindow, url: String) -> Result<(), String
     crate::core::links::open_link(&window, &url)
 }
 
+/// Choose a folder (GTK's folder dialog with the location bar's inline completion stopped, so a typed path
+/// is taken as typed). Synchronous, so Tauri runs it on the main thread, which GTK needs.
+#[tauri::command]
+pub fn choose_folder(window: tauri::WebviewWindow, title: String) -> Option<String> {
+    crate::core::folder_picker::choose_folder(&window, &title)
+}
+
 #[tauri::command]
 pub fn working_prefix() -> Result<Value, String> {
     let selected = crate::core::prefixes::selected();

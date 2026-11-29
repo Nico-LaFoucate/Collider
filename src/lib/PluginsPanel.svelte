@@ -5,7 +5,7 @@
   import { onMount } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
-  import { pluginsList, pluginsFolders, pluginsInstall, openPrefixFolder } from "$lib/api.js";
+  import { pluginsList, pluginsFolders, pluginsInstall, openPrefixFolder, chooseFolder } from "$lib/api.js";
 
   let { prefix } = $props();
 
@@ -106,7 +106,7 @@
   }
 
   async function pickFolder() {
-    const picked = await open({ directory: true, title: "Choose a plugin folder (a .vst3 bundle, or a folder of .aex, .prm, .8bf or .aip files)" });
+    const picked = await chooseFolder("Choose a plugin folder (a .vst3 bundle, or a folder of .aex, .prm, .8bf or .aip files)");
     if (picked) install([picked]);
   }
 

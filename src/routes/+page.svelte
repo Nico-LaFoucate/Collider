@@ -4,7 +4,7 @@
            importIconSet, versions, neutronSetup, neutronUninstall, appimagePath,
            mudhutApps, installApp, workingPrefix,
            listPrefixes, discoverPrefixes, addPrefix, removePrefix, renamePrefix,
-           selectPrefix, provisionPrefix, fontsCheck, fontsRepair, programsInstall, programsDotnet } from "$lib/api.js";
+           selectPrefix, provisionPrefix, fontsCheck, fontsRepair, programsInstall, programsDotnet, chooseFolder } from "$lib/api.js";
   import AppCard from "$lib/AppCard.svelte";
   import { versionChoice, untestedOnlyChoice, UNTESTED_HELP } from "$lib/install-choice.js";
   import UpdateDialog from "$lib/UpdateDialog.svelte";
@@ -195,9 +195,9 @@
   async function browseSource() {
     let dir;
     try {
-      dir = await open({ directory: true, title: mhMethod === "windows"
+      dir = await chooseFolder(mhMethod === "windows"
         ? "Choose the Windows install root (a drive_c, mounted C:, or copied tree)"
-        : "Choose the offline package folder" });
+        : "Choose the offline package folder");
     } catch (_) { return; }
     if (!dir) return;
     mhSource = dir;
@@ -451,8 +451,7 @@
   async function importIcons() {
     let dir;
     try {
-      dir = await open({ directory: true,
-                         title: "Choose a folder with close / min / max / restore icons" });
+      dir = await chooseFolder("Choose a folder with close / min / max / restore icons");
     } catch (_) { return; }
     if (!dir) return;
     importing = true;
@@ -693,7 +692,7 @@
   async function chooseExistingPrefix() {
     let dir;
     try {
-      dir = await open({ directory: true, title: "Choose an existing Neutron wine prefix" });
+      dir = await chooseFolder("Choose an existing Neutron wine prefix");
     } catch (_) { return; }
     if (dir) await adoptPrefix(dir);
   }
