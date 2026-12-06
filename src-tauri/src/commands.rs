@@ -202,6 +202,49 @@ pub async fn provision_prefix(
     .map_err(estr)?
 }
 
+/// First run: where `neutron prefix create` would put a new prefix for other programs.
+#[tauri::command]
+pub async fn programs_prefix_target() -> Result<Value, String> {
+    off_main(|| crate::neutron::programs_prefix_target().map_err(estr)).await
+}
+
+/// First run: make a new, empty prefix for other Windows programs (`neutron prefix create`), streaming the same
+/// progress events as provisioning, then register and select it so the Programs section opens on it.
+#[tauri::command]
+pub async fn create_programs_prefix(on_event: tauri::ipc::Channel<Value>) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let v = crate::neutron::create_prefix_stream(|ev| {
+            let _ = on_event.send(ev);
+        })
+        .map_err(estr)?;
+        if let Some(p) = v.get("prefix").and_then(|p| p.as_str()) {
+            crate::core::prefixes::add(p, None)?;
+            crate::core::prefixes::select(p)?;
+        }
+        Ok(v)
+    })
+    .await
+    .map_err(estr)?
+}
+
+/// Prefixes tab: Wine configuration / Registry editor for a prefix (`neutron prefix winecfg|regedit`).
+#[tauri::command]
+pub async fn open_prefix_tool(prefix: String, tool: String) -> Result<Value, String> {
+    off_main(move || crate::neutron::prefix_tool(&prefix, &tool).map_err(estr)).await
+}
+
+/// Prefixes tab: Remove = `neutron prefix remove` (to the trash), then forget it in Collider's own list. The
+/// confirmation is the UI's. Nothing is forgotten when the CLI refuses.
+#[tauri::command]
+pub async fn trash_prefix(path: String) -> Result<Value, String> {
+    off_main(move || {
+        let v = crate::neutron::prefix_remove(&path).map_err(estr)?;
+        crate::core::prefixes::remove(&path)?;
+        Ok(v)
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn doctor(prefix: Option<String>) -> Result<Value, String> {
     off_main(move || crate::neutron::doctor(prefix.as_deref()).map_err(estr)).await

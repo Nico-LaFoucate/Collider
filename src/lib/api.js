@@ -55,6 +55,29 @@ export async function provisionPrefix(path, onEvent) {
   return await invoke("provision_prefix", { path, onEvent: channel });
 }
 
+/** Where `neutron prefix create` would make a new prefix for other programs: {prefix} (the CLI picks it). */
+export async function programsPrefixTarget() {
+  return await invoke("programs_prefix_target");
+}
+
+/** A new, empty prefix for other Windows programs (`neutron prefix create`), registered and selected when it is
+ *  made. Streams provisioning's progress events to onEvent; resolves with the result ({prefix, ...}). */
+export async function createProgramsPrefix(onEvent) {
+  const channel = new Channel();
+  channel.onmessage = (ev) => onEvent?.(ev);
+  return await invoke("create_programs_prefix", { onEvent: channel });
+}
+
+/** Wine configuration ("winecfg") or the registry editor ("regedit") in a prefix, started by the CLI. */
+export async function openPrefixTool(prefix, tool) {
+  return await invoke("open_prefix_tool", { prefix, tool });
+}
+
+/** Move a prefix to the trash (`neutron prefix remove`) and forget it here. Rejects with the CLI's reason. */
+export async function trashPrefix(path) {
+  return await invoke("trash_prefix", { path });
+}
+
 /** Resolve a prefix's paths. Returns the prefix info object (documents_real, etc). */
 export async function prefixInfo(prefix) {
   return await invoke("prefix_info", { prefix });

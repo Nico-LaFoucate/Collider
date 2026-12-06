@@ -350,6 +350,42 @@ pub fn provision_stream(prefix: &str, on_event: impl FnMut(Value)) -> anyhow::Re
     run_stream(&["prefix", "provision", prefix], on_event)
 }
 
+/// The message for a CLI from before `prefix create` / `winecfg` / `regedit` / `remove` (argparse names the subcommand).
+fn needs_prefix_commands(e: anyhow::Error, sub: &str) -> anyhow::Error {
+    if e.to_string().contains(&format!("invalid choice: '{sub}'")) {
+        anyhow!("This needs a newer Neutron. Update Neutron in Preferences, then try again.")
+    } else {
+        e
+    }
+}
+
+/// Where `neutron prefix create` would make a new prefix for other programs (`--dry-run`): the CLI picks the folder
+/// (~/Neutron-Prefixes/Programs, or the next free Programs-N), so the first-run screen can say where it goes.
+pub fn programs_prefix_target() -> anyhow::Result<Value> {
+    run_json(&["prefix", "create", "--dry-run"]).map_err(|e| needs_prefix_commands(e, "create"))
+}
+
+/// `neutron prefix create`: a new, empty prefix for other Windows programs, provisioned like an Adobe prefix and
+/// recorded in `prefix list`. Streams provision's progress events; the result carries the new prefix's path.
+pub fn create_prefix_stream(on_event: impl FnMut(Value)) -> anyhow::Result<Value> {
+    run_stream(&["prefix", "create"], on_event).map_err(|e| needs_prefix_commands(e, "create"))
+}
+
+/// `neutron prefix winecfg|regedit <prefix>`: Wine's configuration or registry editor, started by the CLI the way it
+/// starts a program. Returns at once with the launch result.
+pub fn prefix_tool(prefix: &str, tool: &str) -> anyhow::Result<Value> {
+    if tool != "winecfg" && tool != "regedit" {
+        return Err(anyhow!("unknown prefix tool: {tool}"));
+    }
+    run_json(&["prefix", tool, prefix]).map_err(|e| needs_prefix_commands(e, tool))
+}
+
+/// `neutron prefix remove <prefix>`: the CLI moves the prefix to the desktop's trash, removes its menu entries and
+/// takes it out of `prefix list`; it refuses (with the reason) while anything in it is open.
+pub fn prefix_remove(prefix: &str) -> anyhow::Result<Value> {
+    run_json(&["prefix", "remove", prefix]).map_err(|e| needs_prefix_commands(e, "remove"))
+}
+
 /// `neutron setup` / `neutron update`, streaming progress: the same NDJSON contract as provision.
 /// Setup may show the desktop's password dialog (pkexec) once, to turn on ntsync. With
 /// `install_prereqs` (after the user saw the command a first run reported), setup first installs
@@ -615,6 +651,22 @@ fn pid_from(v: &Value) -> anyhow::Result<u32> {
 mod tests {
     use super::*;
     use crate::mudhut::tests::write_executable;
+
+    #[test]
+    fn prefix_tool_runs_only_winecfg_or_regedit() {
+        // The UI passes the tool name through; anything else never reaches the CLI.
+        let err = prefix_tool("/nonexistent", "cmd").unwrap_err();
+        assert!(err.to_string().contains("unknown prefix tool"), "{err}");
+    }
+
+    #[test]
+    fn an_older_cli_without_prefix_create_asks_for_an_update() {
+        let e = needs_prefix_commands(anyhow!("neutron: error: argument subcmd: invalid choice: 'create' (choose from list)"),
+                                      "create");
+        assert!(e.to_string().contains("needs a newer Neutron"), "{e}");
+        let e = needs_prefix_commands(anyhow!("refused: Photoshop is open"), "remove");
+        assert_eq!(e.to_string(), "refused: Photoshop is open");
+    }
 
     #[test]
     fn the_cli_is_downloaded_once_and_reused_while_the_release_is_the_same() {

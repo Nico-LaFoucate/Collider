@@ -4,7 +4,8 @@
            importIconSet, versions, neutronSetup, neutronUninstall, appimagePath,
            mudhutApps, installApp, workingPrefix,
            listPrefixes, discoverPrefixes, addPrefix, removePrefix, renamePrefix,
-           selectPrefix, provisionPrefix, fontsCheck, fontsRepair, programsInstall, programsDotnet, chooseFolder } from "$lib/api.js";
+           selectPrefix, provisionPrefix, fontsCheck, fontsRepair, programsInstall, programsDotnet, chooseFolder,
+           programsPrefixTarget, createProgramsPrefix, openPrefixTool, trashPrefix } from "$lib/api.js";
   import AppCard from "$lib/AppCard.svelte";
   import { versionChoice, untestedOnlyChoice, UNTESTED_HELP } from "$lib/install-choice.js";
   import UpdateDialog from "$lib/UpdateDialog.svelte";
@@ -126,6 +127,13 @@
   // read-only and never starts wine, so running it for every prefix on tab open is free.
   let fonts = $state({});
   let repairingFonts = $state(null);   // path whose fonts are being repaired
+  // First run without Adobe: `neutron prefix create` makes an empty prefix for other programs. The CLI picks the
+  // folder (programsTarget, from its --dry-run) and does all the work; Collider shows its progress.
+  let programsTarget = $state("");
+  let progPrefix = $state({ running: false, pct: 0, msg: "", err: null });
+  // Prefixes tab: the prefix whose Remove is being confirmed, and one being removed.
+  let confirmTrash = $state(null);
+  let trashing = $state(null);
   let prefixMsg = $state(null);
   let info = $state(null);        // prefix info result (shared across cards)
   let health = $state(null);      // doctor result
@@ -486,6 +494,7 @@
       defaultNewPrefix = wp.default_new ?? "";
       if (!mhTarget) mhTarget = defaultNewPrefix;
       await loadPrefixes();
+      if (!wp.valid) loadProgramsTarget();
     } catch (e) {
       error = String(e);
       prefixValid = false;
@@ -689,6 +698,57 @@
     } catch (e) { prefixMsg = String(e); error = String(e); }
   }
 
+  async function loadProgramsTarget() {
+    try { programsTarget = (await programsPrefixTarget())?.prefix ?? ""; } catch (_) { programsTarget = ""; }
+  }
+
+  // First run: an empty prefix for other Windows programs, no Adobe apps (`neutron prefix create`). The backend
+  // registers and selects it once the CLI has made it.
+  async function setUpProgramsPrefix() {
+    progPrefix = { running: true, pct: 0, msg: "starting…", err: null };
+    try {
+      const r = await createProgramsPrefix((ev) => {
+        if (ev.event === "progress") {
+          if (typeof ev.pct === "number") progPrefix.pct = ev.pct;
+          if (ev.msg) progPrefix.msg = ev.msg;
+        } else if (ev.event === "note" && ev.msg) {
+          progPrefix.msg = ev.msg;
+        }
+      });
+      progPrefix = { running: false, pct: 0, msg: "", err: null };
+      if (r?.prefix) {
+        prefix = r.prefix;
+        prefixValid = true;
+        await loadPrefixes();
+        await refresh();
+      }
+    } catch (e) {
+      progPrefix = { running: false, pct: 0, msg: "", err: String(e) };
+      loadProgramsTarget();
+    }
+  }
+
+  // Prefixes tab: Wine configuration / Registry editor, started by the CLI.
+  async function prefixTool(path, tool) {
+    prefixMsg = null;
+    try { await openPrefixTool(path, tool); } catch (e) { prefixMsg = String(e); }
+  }
+
+  // Prefixes tab: Remove = the CLI moves the prefix to the trash (after the confirm dialog), then Collider forgets it.
+  async function removeToTrash(path) {
+    confirmTrash = null; trashing = path; prefixMsg = null;
+    try {
+      const r = await trashPrefix(path);
+      prefixMsg = `Moved ${path} to the trash. You can restore it from your file manager's Trash until you empty it.`;
+      await loadPrefixes();
+      const wp = await workingPrefix();
+      prefix = wp.prefix; prefixValid = wp.valid;
+      if (prefixValid) await refresh(); else { info = null; health = null; loadProgramsTarget(); }
+      return r;
+    } catch (e) { prefixMsg = String(e); }
+    finally { trashing = null; }
+  }
+
   async function chooseExistingPrefix() {
     let dir;
     try {
@@ -715,7 +775,7 @@
       await loadPrefixes();
       const wp = await workingPrefix();
       prefix = wp.prefix; prefixValid = wp.valid;
-      if (prefixValid) await refresh();
+      if (prefixValid) await refresh(); else loadProgramsTarget();
     } catch (e) { prefixMsg = String(e); }
   }
 
@@ -1005,12 +1065,24 @@
           </div>
         {/if}
         <div class="setup-body">
-          Collider needs a wine prefix with Adobe apps in it. Point it at one you already have,
-          or let Mud Hut build one at <code>{defaultNewPrefix}</code>.
+          Collider runs apps from a wine prefix. Point it at one you already have, let Mud Hut build one
+          with Adobe apps at <code>{defaultNewPrefix}</code>, or set up an empty prefix for other Windows
+          programs{#if programsTarget}{" "}at <code>{programsTarget}</code>{/if}.
         </div>
+        {#if progPrefix.running}
+          <div class="prov">
+            <div class="prov-bar"><div class="prov-fill" style="width: {progPrefix.pct}%"></div></div>
+            <div class="prov-msg">{progPrefix.pct}% · {progPrefix.msg}</div>
+          </div>
+        {:else if progPrefix.err}
+          <div class="banner err">{progPrefix.err}</div>
+        {/if}
         <div class="setup-actions">
-          <button class="primary" onclick={chooseExistingPrefix}>Choose existing…</button>
-          <button class="ghost" onclick={openMudHut}>Set one up with Mud Hut</button>
+          <button class="primary" onclick={chooseExistingPrefix} disabled={progPrefix.running}>Choose existing…</button>
+          <button class="ghost" onclick={openMudHut} disabled={progPrefix.running}>Set one up with Mud Hut</button>
+          <button class="ghost" onclick={setUpProgramsPrefix} disabled={progPrefix.running}
+                  title="An empty prefix, no Adobe apps: install other Windows programs into it. Takes a few minutes.">
+            {progPrefix.running ? "Setting up…" : "Set up a prefix for other programs"}</button>
         </div>
         {#if discovered.length}
           <div class="setup-found">
@@ -1025,6 +1097,12 @@
         {/if}
       </section>
     {:else}
+    {#if info?.kind === "programs" && apps.length === 0}
+      <!-- A prefix with no Adobe app (`neutron prefix create` made it, or its apps were removed): the CLI's prefix
+           info says kind "programs". No empty Adobe grid above the Programs; Mud Hut can still add Adobe apps. -->
+      <div class="programs-note no-adobe">No Adobe apps in this prefix. Install other Windows programs below, or add
+        Adobe apps with <button class="linkish" onclick={openMudHut}>Mud Hut</button>.</div>
+    {:else}
     <section class="grid">
       <!-- One widget per installed app, tinted to its brand color. -->
       {#each apps as app (app.id)}
@@ -1035,6 +1113,7 @@
         <div class="empty-apps">No apps detected in this prefix — hit ↻ Refresh.</div>
       {/if}
     </section>
+    {/if}
     <!-- The other Windows programs in this prefix, in their own section beneath the Adobe apps (C166). Each card
          launches and closes its program the way an app's card does. -->
     <section class="programs">
@@ -1195,8 +1274,21 @@
                       title="Re-run the font verification for this prefix (read-only)"
                       onclick={() => recheckFonts(p.path)}>Check fonts</button>
             {/if}
+            {#if p.valid}
+              <button class="ghost sm" disabled={!!plock || trashing !== null}
+                      title={plock ?? "Wine's own settings for this prefix (winecfg)"}
+                      onclick={() => prefixTool(p.path, "winecfg")}>Wine configuration</button>
+              <button class="ghost sm" disabled={!!plock || trashing !== null}
+                      title={plock ?? "Wine's registry editor for this prefix (regedit)"}
+                      onclick={() => prefixTool(p.path, "regedit")}>Registry editor</button>
+            {/if}
             <button class="ghost sm danger" onclick={() => forgetPrefix(p.path)}
                     title="Remove from this list. Does NOT delete the prefix on disk.">Forget</button>
+            {#if p.valid}
+              <button class="ghost sm danger" disabled={provisioning !== null || trashing !== null || !!plock}
+                      title={plock ?? "Move this prefix and everything in it to the trash"}
+                      onclick={() => (confirmTrash = p)}>{trashing === p.path ? "Removing…" : "Remove"}</button>
+            {/if}
           </div>
         </div>
       {/each}
@@ -1773,6 +1865,24 @@
     <ReportDialog prefix={prefixValid ? prefix : null} onclose={() => (reportOpen = false)} />
   {/if}
 
+  {#if confirmTrash}
+    <div class="modal-back">
+      <div class="modal" role="alertdialog" aria-labelledby="trash-h">
+        <div class="modal-h" id="trash-h">Remove {confirmTrash.name}?</div>
+        <div class="modal-p">
+          The prefix <code>{confirmTrash.path}</code> moves to the trash with everything in it{confirmTrash.apps.length
+            ? `, including ${confirmTrash.apps.join(", ")}` : ""}: its programs, their settings and their files. Its menu
+          entries are removed. You can restore it from your file manager's Trash until you empty the trash.
+        </div>
+        <div class="modal-p">Close every app and program in it first.</div>
+        <div class="modal-actions">
+          <button class="ghost-btn danger" onclick={() => removeToTrash(confirmTrash.path)}>Move to trash</button>
+          <button class="primary" onclick={() => (confirmTrash = null)}>Cancel</button>
+        </div>
+      </div>
+    </div>
+  {/if}
+
   {#if closeGuard}
     <div class="modal-back">
       <div class="modal" role="alertdialog" aria-labelledby="close-guard-h">
@@ -1859,6 +1969,7 @@
   .grid { padding: 22px; display: grid; grid-template-columns: repeat(auto-fill, 250px); gap: 14px; justify-content: start; }
   .empty-apps { padding: 22px; color: rgba(255,255,255,0.4); font-size: 12.5px; }
   /* Programs: their own section beneath the Adobe apps. */
+  .programs-note.no-adobe { margin: 22px 22px 16px; }
   .programs { margin: 0 22px 22px; padding-top: 18px; border-top: 1px solid rgba(255,255,255,0.06); }
   .programs-head { display: flex; align-items: center; gap: 12px; }
   .programs-title { flex: 1; font-size: 13px; font-weight: 600; color: rgba(255,255,255,0.75); }
@@ -2076,6 +2187,7 @@
   .modal-h { font-size: 15px; font-weight: 600; color: #f0f0f2; }
   .modal-p { font-size: 12.5px; color: rgba(255,255,255,0.7); line-height: 1.5; }
   .modal-actions { display: flex; gap: 9px; margin-top: 8px; }
+  .linkish { background: none; border: none; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; }
 
   .prov { margin-top: 7px; }
   .prov-bar { height: 4px; border-radius: 3px; background: rgba(255,255,255,0.1); overflow: hidden; }
