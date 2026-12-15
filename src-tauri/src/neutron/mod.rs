@@ -386,6 +386,13 @@ pub fn prefix_remove(prefix: &str) -> anyhow::Result<Value> {
     run_json(&["prefix", "remove", prefix]).map_err(|e| needs_prefix_commands(e, "remove"))
 }
 
+/// `neutron prefix list`: Neutron's own prefixes (recorded by `prefix provision`, plus any prefix a
+/// Neutron menu entry launches). Collider treats the CLI as the source of truth for what exists and
+/// asks for this list instead of reading the CLI's internal `prefixes.json`.
+pub fn prefix_list() -> anyhow::Result<Value> {
+    run_json(&["prefix", "list"]).map_err(|e| needs_prefix_commands(e, "list"))
+}
+
 /// `neutron setup` / `neutron update`, streaming progress: the same NDJSON contract as provision.
 /// Setup may show the desktop's password dialog (pkexec) once, to turn on ntsync. With
 /// `install_prereqs` (after the user saw the command a first run reported), setup first installs

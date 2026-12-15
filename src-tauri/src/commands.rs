@@ -137,6 +137,10 @@ pub fn choose_folder(window: tauri::WebviewWindow, title: String) -> Option<Stri
 
 #[tauri::command]
 pub fn working_prefix() -> Result<Value, String> {
+    // First run only: a setup has just created a prefix and recorded it in the Neutron CLI's own
+    // registry. Register those before answering, so the page doesn't show the empty-setup screen
+    // while a working prefix sits on disk.
+    crate::core::prefixes::import_from_cli();
     let selected = crate::core::prefixes::selected();
     Ok(serde_json::json!({
         "prefix": selected,
