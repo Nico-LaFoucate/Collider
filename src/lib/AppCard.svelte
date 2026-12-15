@@ -1,4 +1,5 @@
 <script>
+  import { t, tr } from "$lib/i18n";
   // One app widget — a per-app instance of the original Premiere card. Same
   // markup/interactions; self-contained launch state; tinted to the app's brand
   // color via --acrgb. Wired to the generic per-app command surface.
@@ -48,7 +49,7 @@
   const uv = $derived(cardView({
     row: urow, id: app.id, name: app.name, pstate: upd.prefixes[prefix], job: upd.jobs[prefix],
     outcome: outcomeFor(prefix, app.id, urow), appRunning: running || busy, neutronBusy,
-  }));
+  }, $tr));
   // An update (or yearly install) holds the whole prefix: launching would start wine in it while
   // Adobe's installer works there. A running app keeps its button (Force quit stays reachable).
   const launchLocked = $derived(!!uv.launchLock && !running);
@@ -61,9 +62,9 @@
   // the user watched the button say "Launching…" while the app shut down. Name the action.
   let action = $state(null);   // "launch" | "quit" | null
   const buttonLabel = $derived(
-    action === "quit" ? "Quitting…"
-    : busy ? "Launching…"
-    : running ? "Running" : failed ? "Retry" : "Launch");
+    action === "quit" ? $tr("Quitting…")
+    : busy ? $tr("Launching…")
+    : running ? $tr("Running") : failed ? $tr("Retry") : $tr("Launch"));
   const buttonClass = $derived(running ? "running" : failed ? "failed" : "");
 
   // An app can already be running when this card mounts — launched from the application menu, or
@@ -134,7 +135,7 @@
     {/if}
     <div class="head-text">
       <div class="app-name">{app.name}</div>
-      <div class="app-ver">{app.kind === "program" ? "Windows program" : app.version ? `${app.version} · GPU` : "GPU"}</div>
+      <div class="app-ver">{app.kind === "program" ? $tr("Windows program") : app.version ? `${app.version} · GPU` : "GPU"}</div>
     </div>
   </div>
 
@@ -143,7 +144,7 @@
     {#if info}
       <!-- `valid` only says the prefix exists (drive_c and a user folder); health is doctor's,
            in the sidebar. -->
-      <span class="pill {info.valid ? 'ok' : 'bad'}">{info.valid ? "Prefix valid" : "Invalid prefix"}</span>
+      <span class="pill {info.valid ? 'ok' : 'bad'}">{info.valid ? $tr("Prefix valid") : $tr("Invalid prefix")}</span>
       <!-- The display-fix state comes from Premiere's own preferences file, so it means nothing
            on any other card. Not applied yet is normal before Premiere's first launch: the fix
            is applied before every launch, so this is not a warning. Premiere 2026 has no fix to
@@ -151,10 +152,10 @@
            and there is no pill. -->
       {#if app.id === "premiere" && info.display_fix_needed !== false}
         <span class="pill {info.display_fix_applied ? 'ok' : ''}"
-              title="Applied automatically before Premiere launches">{info.display_fix_applied ? "Display fix" : "Display fix pending"}</span>
+              title={$tr('Applied automatically before Premiere launches')}>{info.display_fix_applied ? $tr("Display fix") : $tr("Display fix pending")}</span>
       {/if}
     {:else}
-      <span class="pill">Not checked</span>
+      <span class="pill">{$tr('Not checked')}</span>
     {/if}
     {#each uv.pills as p}
       <span class="pill {p.cls}" title={p.title ?? ""}>{p.text}</span>
@@ -168,7 +169,7 @@
         {/if}
       {/if}
       {#if step.detail && step.detail.neutron_wine === false}
-        <span class="pill bad" title="Neutron wine not found — playback/HiDPI fixes are inactive">⚠ Neutron wine missing</span>
+        <span class="pill bad" title={$tr('Neutron wine not found — playback/HiDPI fixes are inactive')}>{$tr('⚠ Neutron wine missing')}</span>
       {/if}
     {/if}
   </div>
@@ -176,7 +177,7 @@
   {#if error}<div class="card-err">{error}</div>{/if}
   <!-- Neutron runs on X11 sessions (Linux Mint's default); X11 support is experimental (his call, 2026-10-28). -->
   {#if running && step.detail?.display === "x11"}
-    <div class="card-note warn">X11 session: X11 support is experimental, and Neutron's Wayland fixes are off.</div>
+    <div class="card-note warn">{$tr('X11 session: X11 support is experimental, and Neutron\'s Wayland fixes are off.')}</div>
   {/if}
 
   {#if uv.progress}
@@ -190,7 +191,7 @@
     </div>
   {/if}
   {#if uv.note}<div class="card-note {uv.noteCls}">{uv.note}</div>{/if}
-  {#if uv.log}<div class="card-log">Log: <span class="sel">{uv.log}</span></div>{/if}
+  {#if uv.log}<div class="card-log">{$tr('Log:')} <span class="sel">{uv.log}</span></div>{/if}
 
   <div class="actions">
     <div class="launch-wrap">
@@ -202,7 +203,7 @@
       </button>
       {#if running && menuOpen}
         <div class="menu">
-          <button class="menu-item danger" onclick={onForceQuit}>Force quit {app.name}</button>
+          <button class="menu-item danger" onclick={onForceQuit}>{$tr("Force quit {name}", { name: app.name })}</button>
         </div>
       {/if}
     </div>

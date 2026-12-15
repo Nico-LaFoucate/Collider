@@ -1,3 +1,4 @@
+import { t as defaultTranslate } from "./i18n/index.js";
 // lib/updates-logic.js
 //
 // Pure helpers for the Adobe app updates UI: no Svelte runes and no Tauri, so `node --test` runs
@@ -23,31 +24,31 @@ export const rowKey = (row) => `${row?.id}\u0000${row?.installed?.dir ?? row?.in
  * UP so the figure never understates. `changed_bytes` (only what changed) is NOT a download size
  * and is never shown as one.
  */
-export function upToSize(bytes) {
+export function upToSize(bytes, t = defaultTranslate) {
   if (typeof bytes !== "number" || !(bytes > 0)) return null;
-  if (bytes > 1e9) return `up to ${trim(Math.ceil(bytes / 1e8) / 10)} GB`;
-  if (bytes > 1e6) return `up to ${Math.ceil(bytes / 1e6)} MB`;
-  return "up to 1 MB";
+  if (bytes > 1e9) return t("up to {n} GB", { n: trim(Math.ceil(bytes / 1e8) / 10) });
+  if (bytes > 1e6) return t("up to {n} MB", { n: Math.ceil(bytes / 1e6) });
+  return t("up to 1 MB");
 }
 
 /** A download's byte counts (Mud Hut's progress events carry bytes_done, bytes_total and, once
  *  measured, bytes_per_sec) -> "1.3 of 3.4 GB · 41 MB/s · 2 min left"; null when the event
  *  has none (an older Mud Hut, or a stage that is not a download). */
-export function downloadDetail(ev) {
+export function downloadDetail(ev, t = defaultTranslate) {
   const done = ev?.bytes_done, total = ev?.bytes_total, rate = ev?.bytes_per_sec;
   if (typeof done !== "number" || typeof total !== "number" || !(total > 0)) return null;
   const gb = total >= 1e9;
   const amount = (b) => (gb ? (b / 1e9).toFixed(1) : String(Math.round(b / 1e6)));
-  const parts = [`${amount(Math.min(done, total))} of ${amount(total)} ${gb ? "GB" : "MB"}`];
+  const parts = [t("{a} of {b} {unit}", { a: amount(Math.min(done, total)), b: amount(total), unit: gb ? "GB" : "MB" })];
   if (typeof rate === "number" && rate > 0) {
     parts.push(`${rate >= 1e7 ? Math.round(rate / 1e6) : (rate / 1e6).toFixed(1)} MB/s`);
     const left = (total - done) / rate;
     if (left > 0) {
       const min = Math.ceil(left / 60);
       // Short enough for an app card (it showed "…less than a minut…" there).
-      parts.push(left < 60 ? "under 1 min left"
-        : min < 60 ? `${min} min left`
-        : `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ""} left`);
+      parts.push(left < 60 ? t("under 1 min left")
+        : min < 60 ? t("{n} min left", { n: min })
+        : t("{h} h{m} left", { h: Math.floor(min / 60), m: min % 60 ? ` ${min % 60} min` : "" }));
     }
   }
   return parts.join(" · ");
@@ -55,10 +56,10 @@ export function downloadDetail(ev) {
 const trim = (n) => String(n).replace(/\.0$/, "");
 
 /** "A", "A and B", "A, B and C". */
-export function joinNames(names) {
+export function joinNames(names, t = defaultTranslate) {
   const n = (names ?? []).filter(Boolean);
   if (n.length <= 1) return n[0] ?? "";
-  return `${n.slice(0, -1).join(", ")} and ${n[n.length - 1]}`;
+  return t("{a} and {b}", { a: n.slice(0, -1).join(", "), b: n[n.length - 1] });
 }
 
 /** The installed version as Mud Hut reports it. */
@@ -103,12 +104,12 @@ export function nameIn(pstate, id) {
 }
 
 /** Mud Hut's update stage tokens in words. An unknown token is shown as it is. */
-const STAGES = {
+const STAGE_KEYS = {
   starting: "Starting", preflight: "Checking", download: "Downloading", snapshot: "Backing up",
   apply: "Installing", provision: "Setting up", verify: "Checking the result", waiting: "Waiting for apps to close",
   rollback: "Putting the backup back",
 };
-export const stageLabel = (s) => (s ? STAGES[s] ?? s : null);
+export const stageLabel = (s, t = defaultTranslate) => (s ? (STAGE_KEYS[s] ? t(STAGE_KEYS[s]) : s) : null);
 
 /** The update running in a prefix: one this Collider started (`job`) first, else one Mud Hut
  *  reports (`update_in_progress`, e.g. left running when Collider was closed). */
@@ -138,9 +139,9 @@ export function activeName(act, pstate) {
 }
 
 /** The sentence that locks Launch (and other updates) while a job runs in the prefix. */
-export function waitSentence(act, pstate) {
-  const what = act.kind === "install" ? "install" : "update";
-  return `Wait for the ${activeName(act, pstate)} ${what} to finish.`;
+export function waitSentence(act, pstate, t = defaultTranslate) {
+  const what = t(act.kind === "install" ? "install" : "update");
+  return t("Wait for the {name} {what} to finish.", { name: activeName(act, pstate), what });
 }
 
 /** A verified point update Mud Hut says can run now. */
@@ -195,14 +196,14 @@ export function outcomeFromTerminal(r) {
  * message}` when Adobe's uninstaller failed or the older version was copied without Adobe's records
  * (then it is left in place). A version that stayed is reported; it is not a failed install.
  */
-export function outcomeFromInstall(r, { label, name }) {
-  if (r?.ok === false) return { state: "failed", message: r.message ?? r.reason ?? `${label} didn't install.` };
+export function outcomeFromInstall(r, { label, name }, t = defaultTranslate) {
+  if (r?.ok === false) return { state: "failed", message: r.message ?? r.reason ?? t("{label} didn't install.", { label }) };
   const parts = [];
   let warn = false;
   for (const p of Array.isArray(r?.removed_previous) ? r.removed_previous : []) {
-    const v = p?.version ? `${name} ${p.version}` : `The previous ${name}`;
-    if (p?.removed === true) parts.push(`Removed ${v}.`);
-    else { warn = true; parts.push(`${v} was not removed.${p?.message ? ` ${p.message}` : ""}`); }
+    const v = p?.version ? `${name} ${p.version}` : t("The previous {name}", { name });
+    if (p?.removed === true) parts.push(t("Removed {v}.", { v }));
+    else { warn = true; parts.push(`${t("{v} was not removed.", { v })}${p?.message ? ` ${p.message}` : ""}`); }
   }
   if (r?.exit && (r.message ?? r.reason)) { warn = true; parts.push(r.message ?? r.reason); }
   return { state: "installed", label, message: parts.length ? parts.join(" ") : null, warn };
@@ -247,34 +248,34 @@ const FAILED = new Set(["unchanged", "rolled_back", "incomplete", "failed"]);
 export const isFailure = (o) => !!o && FAILED.has(o.state);
 
 /** The sentence(s) a card or row shows for an outcome. `fromLabel` is the version the app had. */
-export function outcomeNote(o, name, fromLabel) {
+export function outcomeNote(o, name, fromLabel, t = defaultTranslate) {
   if (!o) return null;
   const parts = [];
   if (o.state === "unchanged") {
-    parts.push(fromLabel ? `${name} wasn't changed and still opens as ${fromLabel}.` : `${name} wasn't changed.`);
+    parts.push(fromLabel ? t("{name} wasn't changed and still opens as {v}.", { name, v: fromLabel }) : t("{name} wasn't changed.", { name }));
   } else if (o.state === "rolled_back") {
-    parts.push(`The update didn't finish, so Neutron put back ${name}${fromLabel ? ` ${fromLabel}` : ""}.`);
+    parts.push(t("The update didn't finish, so Neutron put back {name}{v}.", { name, v: fromLabel ? ` ${fromLabel}` : "" }));
   } else if (o.state === "incomplete") {
-    parts.push(`The update stopped partway, and ${name} may not open until it finishes. Run the update again.`);
+    parts.push(t("The update stopped partway, and {name} may not open until it finishes. Run the update again.", { name }));
   } else if (o.state === "failed" && !o.message) {
-    parts.push(`The update of ${name} didn't finish.`);
+    parts.push(t("The update of {name} didn't finish.", { name }));
   }
   if (o.message) parts.push(o.message);
   if ((o.state === "failed" || o.state === "refused") && o.prefixChanged === false) {
-    parts.push("Nothing was changed.");
+    parts.push(t("Nothing was changed."));
   }
   return parts.length ? parts.join(" ") : null;
 }
 
 /** The short pill for an outcome. */
-export function outcomePill(o) {
+export function outcomePill(o, t = defaultTranslate) {
   switch (o?.state) {
-    case "updated": return { text: o.toLabel ? `Updated to ${o.toLabel}` : "Updated", cls: "ok" };
-    case "installed": return { text: o.label ? `${o.label} installed` : "Installed", cls: "ok" };
-    case "unchanged": return { text: "Not updated", cls: "warn" };
-    case "rolled_back": return { text: "Update put back", cls: "warn" };
-    case "incomplete": return { text: "Update incomplete", cls: "bad" };
-    case "failed": return { text: "Update failed", cls: "warn" };
+    case "updated": return { text: o.toLabel ? t("Updated to {v}", { v: o.toLabel }) : t("Updated"), cls: "ok" };
+    case "installed": return { text: o.label ? t("{label} installed", { label: o.label }) : t("Installed"), cls: "ok" };
+    case "unchanged": return { text: t("Not updated"), cls: "warn" };
+    case "rolled_back": return { text: t("Update put back"), cls: "warn" };
+    case "incomplete": return { text: t("Update incomplete"), cls: "bad" };
+    case "failed": return { text: t("Update failed"), cls: "warn" };
     default: return null;   // "refused": nothing happened, so no failure styling
   }
 }
@@ -294,7 +295,7 @@ export function outcomePill(o) {
  *   neutronBusy a Neutron update is running
  * Returns { pills, outcomePill, progress, button, launchLock, note, noteCls, log }.
  */
-export function cardView({ row, id, name, pstate, job, outcome, appRunning = false, neutronBusy = false }) {
+export function cardView({ row, id, name, pstate, job, outcome, appRunning = false, neutronBusy = false }, t = defaultTranslate) {
   const view = { pills: [], outcomePill: null, progress: null, button: null, launchLock: null, note: null, noteCls: "", log: null };
   if (!row && !job && !pstate?.update_in_progress && !outcome) return view;
   const appName = row?.name ?? name;
@@ -304,30 +305,30 @@ export function cardView({ row, id, name, pstate, job, outcome, appRunning = fal
     // Launch is locked only while Mud Hut changes the prefix. Mud Hut 0.3.6+ says when that is
     // (`locked` false while it downloads: the apps stay usable, as with Creative Cloud); an older
     // one says nothing (null) and holds the prefix for the whole job.
-    view.launchLock = act.locked === false ? null : waitSentence(act, pstate);
+    view.launchLock = act.locked === false ? null : waitSentence(act, pstate, t);
     if (listed(act.apps, row ?? { id, name: appName })) {
       const installing = act.kind === "install";
-      view.pills.push({ text: installing ? "Installing…" : "Updating…", cls: "warn pulse" });
+      view.pills.push({ text: installing ? t("Installing…") : t("Updating…"), cls: "warn pulse" });
       // Mud Hut's own sentence when it gave one ("Downloading Premiere Pro"), else the stage.
       view.progress = {
         pct: typeof act.pct === "number" ? act.pct : null,
-        text: act.msg || stageLabel(act.stage) || "",
-        detail: downloadDetail(act.bytes),
+        text: act.msg || stageLabel(act.stage, t) || "",
+        detail: downloadDetail(act.bytes, t),
         // Mud Hut waits for apps to close: its sentence says which, so it must be read whole.
         waiting: act.stage === "waiting",
       };
-      view.button = { label: installing ? "Installing…" : "Updating…", disabled: true, reason: null, action: null };
+      view.button = { label: installing ? t("Installing…") : t("Updating…"), disabled: true, reason: null, action: null };
       return view;
     }
   }
 
   const o = outcome ?? outcomeFromLastUpdate(listed([pstate?.last_update?.app], row) && sameYear(pstate.last_update, row)
     ? pstate.last_update : null);
-  const op = outcomePill(o);
+  const op = outcomePill(o, t);
   if (op) view.pills.push(op);
   view.outcomePill = op;   // on its own too, for views that list the update itself in words
   if (o) {
-    view.note = outcomeNote(o, appName, installedLabel(row) || o.from);
+    view.note = outcomeNote(o, appName, installedLabel(row) || o.from, t);
     view.noteCls = o.state === "incomplete" ? "bad" : isFailure(o) || o.state === "refused" || o.warn ? "warn" : "";
     view.log = isFailure(o) ? o.log ?? null : null;
   }
@@ -336,29 +337,29 @@ export function cardView({ row, id, name, pstate, job, outcome, appRunning = fal
   const nm = row?.new_major;
   if (u) {
     view.pills.push(u.verified === true
-      ? { text: `Update ${installedLabel(row)} → ${targetLabel(u)}`, cls: "warn" }
-      : { text: `${targetLabel(u)} available · not yet tested`, cls: "",
-          title: "Not yet tested by Neutron. There may be issues we are currently unaware of. You can still update to it." });
+      ? { text: t("Update {a} → {b}", { a: installedLabel(row), b: targetLabel(u) }), cls: "warn" }
+      : { text: t("{v} available · not yet tested", { v: targetLabel(u) }), cls: "",
+          title: t("Not yet tested by Neutron. There may be issues we are currently unaware of. You can still update to it.") });
   }
   if (nm) {
-    view.pills.push({ text: `${nm.label ?? nm.year} version available`, cls: "",
-                      title: `${appName} ${nm.label ?? nm.year} is a new yearly version.` });
+    view.pills.push({ text: t("{v} version available", { v: nm.label ?? nm.year }), cls: "",
+                      title: t("{app} {v} is a new yearly version.", { app: appName, v: nm.label ?? nm.year }) });
   }
 
   if (o?.state === "incomplete") {
-    view.button = { label: "Finish update", action: "finish" };
+    view.button = { label: t("Finish update"), action: "finish" };
   } else if (u) {
-    view.button = { label: isFailure(o) ? "Try again" : u.verified === true ? "Update" : "Update…",
+    view.button = { label: isFailure(o) ? t("Try again") : u.verified === true ? t("Update") : t("Update…"),
                     action: u.verified === true ? "update" : "unverified" };
   } else if (nm) {
-    view.button = { label: `Install ${nm.label ?? nm.year}…`, action: "yearly" };
+    view.button = { label: t("Install {v}…", { v: nm.label ?? nm.year }), action: "yearly" };
   }
 
   if (view.button) {
-    const reason = act ? waitSentence(act, pstate)   // one Mud Hut job per prefix, downloading or not
-      : neutronBusy ? "Wait for the Neutron update to finish."
+    const reason = act ? waitSentence(act, pstate, t)   // one Mud Hut job per prefix, downloading or not
+      : neutronBusy ? t("Wait for the Neutron update to finish.")
       : (view.button.action === "update" || view.button.action === "unverified") && u?.can_update === false
-        ? (u.blocked_reason ?? "Mud Hut can't update it right now.")
+        ? (u.blocked_reason ?? t("Mud Hut can't update it right now."))
       : null;
     view.button.disabled = !!reason;
     view.button.reason = reason;
@@ -370,44 +371,45 @@ export function cardView({ row, id, name, pstate, job, outcome, appRunning = fal
 
 /** The one-line Updates summary for a prefix. `outcomeOf(row)`: this Collider's outcome for that row's
  *  install (`outcomes`: { appId: outcome }, the older form, when it is not given). */
-export function prefixSummary({ pstate, job, outcomes = {}, outcomeOf = (r) => outcomes[r.id] }) {
+export function prefixSummary({ pstate, job, outcomes = {}, outcomeOf = (r) => outcomes[r.id] }, t = defaultTranslate) {
   const act = activeUpdate(job, pstate);
   if (act) {
     const pct = typeof act.pct === "number" ? ` ${act.pct}%` : "";
-    const what = act.kind === "install" ? "Installing" : "Updating";
+    const what = act.kind === "install" ? t("Installing") : t("Updating");
     return { dot: "warn", text: `${what} ${activeName(act, pstate)}…${pct}`, action: null };
   }
-  if (!pstate) return { dot: "", text: "Not checked yet", action: null };
-  if (pstate.ok === false) return { dot: "", text: prefixError(pstate), action: null };
+  if (!pstate) return { dot: "", text: t("Not checked yet"), action: null };
+  if (pstate.ok === false) return { dot: "", text: prefixError(pstate, t), action: null };
   const apps = pstate.apps ?? [];
   const stuck = apps.find((r) => (outcomeOf(r) ?? outcomeFromLastUpdate(
     listed([pstate.last_update?.app], r) && sameYear(pstate.last_update, r) ? pstate.last_update : null))?.state === "incomplete");
-  if (stuck) return { dot: "bad", text: `The ${stuck.name} update stopped partway. Run it again.`,
+  if (stuck) return { dot: "bad", text: t("The {name} update stopped partway. Run it again.", { name: stuck.name }),
                       action: { kind: "finish", id: stuck.id } };
   const { include, exclude } = updateAllPlan(apps);
   if (include.length === 1) {
     const r = include[0];
-    return { dot: "warn", text: `${r.name} ${targetLabel(r.update)} is available`, action: { kind: "update", id: r.id } };
+    return { dot: "warn", text: t("{name} {v} is available", { name: r.name, v: targetLabel(r.update) }),
+             action: { kind: "update", id: r.id } };
   }
-  if (include.length > 1) return { dot: "warn", text: `${include.length} updates available`, action: { kind: "all" } };
+  if (include.length > 1) return { dot: "warn", text: t("{n} updates available", { n: include.length }), action: { kind: "all" } };
   const unverified = exclude.filter((e) => e.unverified).length;
   if (unverified) {
-    return { dot: "", text: unverified === 1 ? "1 update not yet tested by Neutron"
-                                             : `${unverified} updates not yet tested by Neutron`,
+    return { dot: "", text: unverified === 1 ? t("1 update not yet tested by Neutron")
+                                             : t("{n} updates not yet tested by Neutron", { n: unverified }),
              action: { kind: "view" } };
   }
   const majors = apps.filter((r) => r.new_major);
   if (majors.length) {
     return { dot: "", text: majors.length === 1
-               ? `${majors[0].name} ${majors[0].new_major.label ?? majors[0].new_major.year} is available`
-               : `${majors.length} new yearly versions are available`, action: { kind: "view" } };
+               ? t("{name} {v} is available", { name: majors[0].name, v: majors[0].new_major.label ?? majors[0].new_major.year })
+               : t("{n} new yearly versions are available", { n: majors.length }), action: { kind: "view" } };
   }
-  if (exclude.length) return { dot: "", text: exclude[0].why ?? "Updates are waiting.", action: { kind: "view" } };
-  return { dot: "ok", text: "Up to date", action: null };
+  if (exclude.length) return { dot: "", text: exclude[0].why ?? t("Updates are waiting."), action: { kind: "view" } };
+  return { dot: "ok", text: t("Up to date"), action: null };
 }
 
 /** Mud Hut's sentence for a prefix it could not check (`error`; `message` accepted too). */
-export const prefixError = (pstate) => pstate?.error ?? pstate?.message ?? "Couldn't check this prefix.";
+export const prefixError = (pstate, t = defaultTranslate) => pstate?.error ?? pstate?.message ?? t("Couldn't check this prefix.");
 
 /** How many verified point updates are ready across the given prefix objects (the nav count). */
 export function readyCount(prefixStates) {
@@ -418,19 +420,21 @@ export function readyCount(prefixStates) {
 
 // --- the update dialog -----------------------------------------------------------------------
 
-function closedLine(prefixName, all) {
-  return `Keep every Adobe app in “${prefixName}” closed until ${all ? "all of them finish" : "it finishes"}.`;
+function closedLine(prefixName, all, t = defaultTranslate) {
+  return all
+    ? t("Keep every Adobe app in “{prefix}” closed until all of them finish.", { prefix: prefixName })
+    : t("Keep every Adobe app in “{prefix}” closed until it finishes.", { prefix: prefixName });
 }
 // Mud Hut 0.3.6+ downloads with the prefix free and then waits for its apps to close.
-function workLine(prefixName, all) {
+function workLine(prefixName, all, t = defaultTranslate) {
   return all
-    ? `You can keep using the apps in “${prefixName}” while the updates download. They finish once every Adobe app there is closed.`
-    : `You can keep using the apps in “${prefixName}” while it downloads. It finishes once every Adobe app there is closed.`;
+    ? t("You can keep using the apps in “{prefix}” while the updates download. They finish once every Adobe app there is closed.", { prefix: prefixName })
+    : t("You can keep using the apps in “{prefix}” while it downloads. It finishes once every Adobe app there is closed.", { prefix: prefixName });
 }
-function snapshotLine(snapshot) {
+function snapshotLine(snapshot, t = defaultTranslate) {
   return snapshot
-    ? "A backup copy is kept first and put back if the update fails."
-    : "Backups are turned off in Preferences, so a failed update can't be put back automatically.";
+    ? t("A backup copy is kept first and put back if the update fails.")
+    : t("Backups are turned off in Preferences, so a failed update can't be put back automatically.");
 }
 // Mud Hut flags a Windows copy that Adobe's installer has no record of (`update.adopt`); it
 // registers the copy first, so the run takes longer than a plain update.
@@ -438,7 +442,8 @@ const ADOPT_LINE = "This copy came from Windows, so Mud Hut first registers it w
 // Speech-to-text language packs: optional, off by default, as in Creative Cloud (DECISIONS C70).
 // Premiere Pro and Media Encoder ship the same 16 packs and Mud Hut's --speech-packs applies to
 // both; Mud Hut measured 14.49 GB per app (Premiere Pro 26.5.2: 3.88 GB without, 18.36 GB with).
-// One wording for both apps, so the help line names neither.
+// One wording for both apps, so the help line names neither. These exports are English keys: views
+// translate them with `$tr(...)` so a language change is picked up.
 export const SPEECH_APPS = ["premiere", "mediaencoder"];
 export const SPEECH_LABEL = "Speech-to-text languages (about 14.5 GB)";
 export const SPEECH_HELP = "They turn speech into text for captions. Creative Cloud doesn't install them by default either.";
@@ -453,27 +458,28 @@ export const SPEECH_HELP = "They turn speech into text for captions. Creative Cl
  * ctx = { prefixName, snapshot (the backup setting), appsRunning (fresh from Mud Hut) }.
  * Returns { title, lines, items, options, confirm, cancel, blockedBy }.
  */
-export function dialogModel(req, { prefixName, snapshot = true, appsRunning = [] }) {
-  const m = { title: "", lines: [], items: [], options: [], confirm: "Update", cancel: "Not now", blockedBy: null };
+export function dialogModel(req, { prefixName, snapshot = true, appsRunning = [] }, t = defaultTranslate) {
+  const m = { title: "", lines: [], items: [], options: [], confirm: t("Update"), cancel: t("Not now"), blockedBy: null };
   const row = req.row;
   const name = row?.name ?? "";
-  const verb = req.kind === "yearly" ? "Installing" : "Updating";
+  const verb = req.kind === "yearly" ? t("Installing") : t("Updating");
   // Only finishing a cut-off update needs the prefix at once (it puts the backup back first); every
   // other run downloads with the apps open and then waits for them to close (Mud Hut 0.3.6+).
   if (appsRunning?.length && req.kind === "finish") {
-    m.blockedBy = `Close ${joinNames(appsRunning)} first. ${verb} needs every Adobe app in “${prefixName}” closed.`;
+    m.blockedBy = t("Close {apps} first. {verb} needs every Adobe app in “{prefix}” closed.",
+                    { apps: joinNames(appsRunning, t), verb, prefix: prefixName });
   }
 
   if (req.kind === "update") {
     const u = row.update;
-    const size = upToSize(u?.download_bytes);
-    m.title = `Update ${name}?`;
-    m.lines.push(`${name} ${installedLabel(row)} → ${targetLabel(u)}, downloaded from Adobe${size ? ` (${size})` : ""}.`);
-    if (u?.adopt === true) m.lines.push(ADOPT_LINE);
-    m.lines.push(workLine(prefixName, false));
-    m.lines.push(snapshotLine(snapshot));
+    const size = upToSize(u?.download_bytes, t);
+    m.title = t("Update {name}?", { name });
+    m.lines.push(t("{name} {a} → {b}, downloaded from Adobe{s}.", { name, a: installedLabel(row), b: targetLabel(u), s: size ? t(" ({s})", { s: size }) : "" }));
+    if (u?.adopt === true) m.lines.push(t(ADOPT_LINE));
+    m.lines.push(workLine(prefixName, false, t));
+    m.lines.push(snapshotLine(snapshot, t));
     for (const r of req.related ?? []) {
-      m.options.push({ key: `also:${r.id}`, label: `Also update ${r.name} (${installedLabel(r)} → ${targetLabel(r.update)})`,
+      m.options.push({ key: `also:${r.id}`, label: t("Also update {name} ({a} → {b})", { name: r.name, a: installedLabel(r), b: targetLabel(r.update) }),
                        value: false });
     }
   } else if (req.kind === "all") {
@@ -481,62 +487,65 @@ export function dialogModel(req, { prefixName, snapshot = true, appsRunning = []
     const sizes = rows.map((r) => r.update?.download_bytes);
     // Each figure is that app's upper bound (apps can share components, so the sum overstates
     // further); still an honest "up to".
-    const total = sizes.every((b) => typeof b === "number" && b > 0) ? upToSize(sizes.reduce((a, b) => a + b, 0)) : null;
-    m.title = `Update ${rows.length} apps in “${prefixName}”?`;
+    const total = sizes.every((b) => typeof b === "number" && b > 0) ? upToSize(sizes.reduce((a, b) => a + b, 0), t) : null;
+    m.title = t("Update {n} apps in “{prefix}”?", { n: rows.length, prefix: prefixName });
     m.items = rows.map((r) => `${r.name} ${installedLabel(r)} → ${targetLabel(r.update)}`);
-    m.lines.push(`They update one after another${total ? `, ${total} to download in total` : ""}.`);
-    m.lines.push(workLine(prefixName, true));
-    m.lines.push(snapshotLine(snapshot));
+    m.lines.push(total ? t("They update one after another, {total} to download in total.", { total })
+                       : t("They update one after another."));
+    m.lines.push(workLine(prefixName, true, t));
+    m.lines.push(snapshotLine(snapshot, t));
     for (const e of req.excluded ?? []) {
       m.lines.push(e.unverified
-        ? `Not included: ${e.row.name} ${targetLabel(e.row.update)}, which is not yet tested by Neutron. You can update it on its own.`
-        : `Not included: ${e.row.name}.${e.why ? ` ${e.why}` : ""}`);
+        ? t("Not included: {name} {v}, which is not yet tested by Neutron. You can update it on its own.", { name: e.row.name, v: targetLabel(e.row.update) })
+        : t("Not included: {name}.", { name: e.row.name }) + (e.why ? ` ${e.why}` : ""));
     }
-    m.confirm = "Update all";
+    m.confirm = t("Update all");
   } else if (req.kind === "unverified") {
-    const t = req.target;
+    const target = req.target;
     // Mud Hut sizes only its recommended target (`update`); a newer build gets no figure.
-    const size = t === row.update ? upToSize(row.update?.download_bytes) : null;
-    m.title = `${name} ${targetLabel(t)} is not yet tested by Neutron.`;
-    m.lines.push("There may be issues we are currently unaware of.");
-    if (row.update?.verified === true && row.update.to !== t.to) {
-      m.lines.push(`${name} ${targetLabel(row.update)} is tested by Neutron, if you'd rather update to that.`);
+    const size = target === row.update ? upToSize(row.update?.download_bytes, t) : null;
+    m.title = t("{name} {v} is not yet tested by Neutron.", { name, v: targetLabel(target) });
+    m.lines.push(t("There may be issues we are currently unaware of."));
+    if (row.update?.verified === true && row.update.to !== target.to) {
+      m.lines.push(t("{name} {v} is tested by Neutron, if you'd rather update to that.", { name, v: targetLabel(row.update) }));
     } else {
-      m.lines.push("Once Neutron has tested it, it shows here as a normal update.");
+      m.lines.push(t("Once Neutron has tested it, it shows here as a normal update."));
     }
-    m.lines.push(`${name} ${installedLabel(row)} → ${targetLabel(t)}, downloaded from Adobe${size ? ` (${size})` : ""}.`);
-    if (row.update?.adopt === true) m.lines.push(ADOPT_LINE);
-    m.lines.push(workLine(prefixName, false));
-    m.lines.push(snapshotLine(snapshot));
-    m.confirm = "Update anyway";
-    m.cancel = "Wait";
+    m.lines.push(t("{name} {a} → {b}, downloaded from Adobe{s}.", { name, a: installedLabel(row), b: targetLabel(target), s: size ? t(" ({s})", { s: size }) : "" }));
+    if (row.update?.adopt === true) m.lines.push(t(ADOPT_LINE));
+    m.lines.push(workLine(prefixName, false, t));
+    m.lines.push(snapshotLine(snapshot, t));
+    m.confirm = t("Update anyway");
+    m.cancel = t("Wait");
   } else if (req.kind === "yearly") {
     const nm = row.new_major;
     const year = nm.label ?? String(nm.year);
     const have = row.installed?.year ? String(row.installed.year) : installedLabel(row);
-    m.title = `Install ${name} ${year}?`;
-    m.lines.push("This is a new yearly version. It downloads from Adobe as a full install.");
+    m.title = t("Install {name} {year}?", { name, year });
+    m.lines.push(t("This is a new yearly version. It downloads from Adobe as a full install."));
     if (nm.side_by_side === false) {
-      m.lines.push(`It replaces ${name} ${have}.`);
+      m.lines.push(t("It replaces {name} {have}.", { name, have }));
     } else {
-      m.lines.push(`It installs next to ${name} ${have}, which stays as it is unless you choose to remove it.`);
-      m.options.push({ key: "removePrevious", label: `Remove ${name} ${have} after ${year} installs`, value: false });
+      m.lines.push(t("It installs next to {name} {have}, which stays as it is unless you choose to remove it.", { name, have }));
+      m.options.push({ key: "removePrevious", label: t("Remove {name} {have} after {year} installs", { name, have, year }), value: false });
     }
-    m.lines.push(`Projects saved in ${name} ${year} might not open in ${have}.`);
+    m.lines.push(t("Projects saved in {name} {year} might not open in {have}.", { name, year, have }));
     if (nm.verified !== true) {
-      m.lines.push(`${name} ${year} is not yet tested by Neutron. There may be issues we are currently unaware of.`);
+      m.lines.push(t("{name} {v} is not yet tested by Neutron. There may be issues we are currently unaware of.", { name, v: year }));
     }
-    m.lines.push(workLine(prefixName, false));
+    m.lines.push(workLine(prefixName, false, t));
     if (SPEECH_APPS.includes(row.id)) {
-      m.options.push({ key: "speechPacks", label: SPEECH_LABEL, help: SPEECH_HELP, value: false });
+      m.options.push({ key: "speechPacks", label: t(SPEECH_LABEL), help: t(SPEECH_HELP), value: false });
     }
-    m.confirm = `Install ${year}`;
+    m.confirm = t("Install {year}", { year });
   } else if (req.kind === "finish") {
-    m.title = `Finish updating ${name}?`;
-    m.lines.push(`The last update stopped partway. Mud Hut runs it again${row.update ? ` (${targetLabel(row.update)})` : ""}.`);
-    m.lines.push(closedLine(prefixName, false));
-    m.lines.push(snapshotLine(snapshot));
-    m.confirm = "Finish update";
+    m.title = t("Finish updating {name}?", { name });
+    m.lines.push(row.update
+      ? t("The last update stopped partway. Mud Hut runs it again ({v}).", { v: targetLabel(row.update) })
+      : t("The last update stopped partway. Mud Hut runs it again."));
+    m.lines.push(closedLine(prefixName, false, t));
+    m.lines.push(snapshotLine(snapshot, t));
+    m.confirm = t("Finish update");
   }
   return m;
 }

@@ -1,4 +1,5 @@
 <script>
+  import { t, tr } from "$lib/i18n";
   // Plugins tab: what the selected prefix holds, and a way to add more. `neutron plugins` does the work
   // (where each kind of file goes, the extension signature check, running a vendor installer in the
   // prefix); this panel picks or receives files, shows the engine's verdict for each, and opens folders.
@@ -85,8 +86,8 @@
   async function run(files, app) {
     busy = true;
     busyText = files.some(isInstaller)
-      ? "Running the installer. Finish it in its own window; this waits until it is done."
-      : "Installing…";
+      ? t("Running the installer. Finish it in its own window; this waits until it is done.")
+      : t("Installing…");
     try {
       const r = await pluginsInstall(prefix, files, app);
       results = [...(results ?? []), ...(r.installed ?? [])];
@@ -100,13 +101,13 @@
   }
 
   async function pickFiles() {
-    const picked = await open({ multiple: true, directory: false, title: "Choose plugins to install",
-                                filters: [{ name: "Plugins, extensions, scripts and installers", extensions: EXTENSIONS }] });
+    const picked = await open({ multiple: true, directory: false, title: t("Choose plugins to install"),
+                                filters: [{ name: t("Plugins, extensions, scripts and installers"), extensions: EXTENSIONS }] });
     if (picked) install(Array.isArray(picked) ? picked : [picked]);
   }
 
   async function pickFolder() {
-    const picked = await chooseFolder("Choose a plugin folder (a .vst3 bundle, or a folder of .aex, .prm, .8bf or .aip files)");
+    const picked = await chooseFolder(t("Choose a plugin folder (a .vst3 bundle, or a folder of .aex, .prm, .8bf or .aip files)"));
     if (picked) install([picked]);
   }
 
@@ -132,21 +133,19 @@
 
 <div class="pp" class:dropping>
   <section class="add">
-    <div class="add-title">Add plugins</div>
+    <div class="add-title">{$tr('Add plugins')}</div>
     <div class="add-body">
-      Drop plugin files, VST3 plugins, UXP plugins (.ccx), extension packages (.zxp), scripts or a vendor's installer here, or choose them.
-      Neutron puts each where its Windows installer would. Close the Adobe apps before running an installer,
-      and restart an app to load what you added. A whole program goes in from All apps, under Programs.
+      {$tr("Drop plugin files, VST3 plugins, UXP plugins (.ccx), extension packages (.zxp), scripts or a vendor's installer here, or choose them. Neutron puts each where its Windows installer would. Close the Adobe apps before running an installer, and restart an app to load what you added. A whole program goes in from All apps, under Programs.")}
     </div>
     <div class="add-actions">
-      <button class="pp-primary" onclick={pickFiles} disabled={busy}>Choose files…</button>
-      <button class="pp-ghost" onclick={pickFolder} disabled={busy}>Choose a folder…</button>
+      <button class="pp-primary" onclick={pickFiles} disabled={busy}>{$tr('Choose files…')}</button>
+      <button class="pp-ghost" onclick={pickFolder} disabled={busy}>{$tr('Choose a folder…')}</button>
     </div>
     {#if busy}<div class="pp-line">{busyText}</div>{/if}
 
     {#if pendingScripts}
       <div class="ask">
-        <div class="pp-line">Which app {pendingScripts.length === 1 ? "is this script" : "are these scripts"} for?
+        <div class="pp-line">{pendingScripts.length === 1 ? $tr('Which app is this script for?') : $tr('Which app are these scripts for?')}
           <span class="muted">{pendingScripts.map(base).join(", ")}</span></div>
         {#if scriptApps.length}
           <div class="ask-row">
@@ -155,12 +154,12 @@
             {/each}
           </div>
           <div class="add-actions">
-            <button class="pp-primary" disabled={!scriptApp || busy} onclick={installScripts}>Install</button>
-            <button class="pp-ghost" onclick={() => (pendingScripts = null)}>Cancel</button>
+            <button class="pp-primary" disabled={!scriptApp || busy} onclick={installScripts}>{$tr('Install')}</button>
+            <button class="pp-ghost" onclick={() => (pendingScripts = null)}>{$tr('Cancel')}</button>
           </div>
         {:else}
-          <div class="pp-warn">Scripts go into After Effects, Photoshop or Illustrator, and none of them is installed in this prefix.</div>
-          <div class="add-actions"><button class="pp-ghost" onclick={() => (pendingScripts = null)}>OK</button></div>
+          <div class="pp-warn">{$tr('Scripts go into After Effects, Photoshop or Illustrator, and none of them is installed in this prefix.')}</div>
+          <div class="add-actions"><button class="pp-ghost" onclick={() => (pendingScripts = null)}>{$tr('OK')}</button></div>
         {/if}
       </div>
     {/if}
@@ -173,15 +172,15 @@
             <span class="res-name">{base(r.file)}</span>
             <span class="res-msg">
               {#if r.ok}
-                {r.type ?? "installed"}{r.replaced ? ", replaced the one that was there" : ""}{r.note ? ` · ${r.note}` : ""}
+                {$tr(r.type ?? "installed")}{r.replaced ? $tr(", replaced the one that was there") : ""}{r.note ? ` · ${r.note}` : ""}
               {:else}
-                {r.reason ?? "not installed"}
+                {$tr(r.reason ?? "not installed")}
               {/if}
             </span>
           </div>
         {/each}
         {#if note}<div class="pp-line ok">{note}</div>{/if}
-        <button class="pp-link" onclick={() => { results = null; note = null; }}>Clear</button>
+        <button class="pp-link" onclick={() => { results = null; note = null; }}>{$tr('Clear')}</button>
       </div>
     {/if}
   </section>
@@ -191,53 +190,53 @@
   {/if}
 
   {#if loading && !inv}
-    <div class="pp-line muted">Looking at the prefix…</div>
+    <div class="pp-line muted">{$tr('Looking at the prefix…')}</div>
   {:else if inv}
     <section class="group">
-      <div class="g-title">Extension panels</div>
+      <div class="g-title">{$tr('Extension panels')}</div>
       {#each inv.extensions as e (e.id)}
         <div class="item"><span class="i-name">{e.name}</span><span class="i-meta">{e.version ?? ""}</span></div>
       {:else}
-        <div class="i-none">None installed.</div>
+        <div class="i-none">{$tr('None installed.')}</div>
       {/each}
     </section>
     <section class="group">
-      <div class="g-title">UXP plugins</div>
+      <div class="g-title">{$tr('UXP plugins')}</div>
       {#each inv.uxp ?? [] as e (e.path)}
         <div class="item"><span class="i-name">{e.name}</span><span class="i-meta">{e.version ?? ""}</span></div>
       {:else}
-        <div class="i-none">None installed.</div>
+        <div class="i-none">{$tr('None installed.')}</div>
       {/each}
     </section>
     <section class="group">
-      <div class="g-title">After Effects, Premiere Pro and Media Encoder plugins</div>
+      <div class="g-title">{$tr('After Effects, Premiere Pro and Media Encoder plugins')}</div>
       {#each inv.shared as n}
         <div class="item"><span class="i-name">{n}</span></div>
       {:else}
-        <div class="i-none">None installed.</div>
+        <div class="i-none">{$tr('None installed.')}</div>
       {/each}
     </section>
     {#if inv.vst3?.length}
       <section class="group">
-        <div class="g-title">VST3 audio plugins</div>
+        <div class="g-title">{$tr('VST3 audio plugins')}</div>
         {#each inv.vst3 as n}<div class="item"><span class="i-name">{n}</span></div>{/each}
       </section>
     {/if}
     <section class="group">
-      <div class="g-title">Other programs in this prefix</div>
+      <div class="g-title">{$tr('Other programs in this prefix')}</div>
       {#each inv.programs as p (p.name)}
         <div class="item"><span class="i-name">{p.name}</span><span class="i-meta">{[p.publisher, p.version].filter(Boolean).join(" · ")}</span></div>
       {:else}
-        <div class="i-none">None.</div>
+        <div class="i-none">{$tr('None.')}</div>
       {/each}
     </section>
     <section class="group">
-      <div class="g-title">Folders</div>
-      <div class="g-sub">To add a plugin by hand, put it in its folder.</div>
+      <div class="g-title">{$tr('Folders')}</div>
+      <div class="g-sub">{$tr('To add a plugin by hand, put it in its folder.')}</div>
       {#each folderList as [key, path] (key)}
         <div class="item">
-          <span class="i-name">{FOLDER_LABELS[key] ?? key}</span>
-          <button class="pp-ghost small" onclick={() => show(path)} title={path}>Open folder</button>
+          <span class="i-name">{$tr(FOLDER_LABELS[key] ?? key)}</span>
+          <button class="pp-ghost small" onclick={() => show(path)} title={path}>{$tr('Open folder')}</button>
         </div>
       {/each}
     </section>

@@ -1,4 +1,5 @@
 <script>
+  import { tr } from "$lib/i18n";
   // The one confirmation dialog for Adobe app updates. Every entry point (card, Apps header,
   // Mud Hut's "Update installed apps", the Prefixes tab) opens this with a request; its text comes
   // from updates-logic.js dialogModel, so it reads the same wherever it was opened from.
@@ -16,7 +17,7 @@
   let checking = $state(true);
   let choices = $state({});
   const appsRunning = $derived(checking ? [] : (upd.prefixes[req.prefix]?.apps_running ?? []));
-  const m = $derived(dialogModel(req, { prefixName, snapshot, appsRunning }));
+  const m = $derived(dialogModel(req, { prefixName, snapshot, appsRunning }, $tr));
   // For a build Neutron has not verified, waiting is the recommended answer, so it is the button
   // that looks like the default.
   const waitFirst = $derived(req.kind === "unverified");
@@ -63,11 +64,11 @@
     {/each}
 
     {#if checking}
-      <div class="ud-line muted">Checking which Adobe apps are open…</div>
+      <div class="ud-line muted">{$tr('Checking which Adobe apps are open…')}</div>
     {:else if m.blockedBy}
       <div class="ud-block">
         {m.blockedBy}
-        <button class="ud-link" onclick={recheck}>Check again</button>
+        <button class="ud-link" onclick={recheck}>{$tr('Check again')}</button>
       </div>
     {/if}
 

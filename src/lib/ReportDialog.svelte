@@ -1,4 +1,5 @@
 <script>
+  import { tr } from "$lib/i18n";
   // "Copy details" from the sidebar: the text of `neutron report` for the selected prefix, shown so it
   // can be read before it is posted, and put on the clipboard. The CLI collects it and replaces the
   // personal details; this dialog only shows and copies it.
@@ -52,26 +53,26 @@
 
 <div class="rd-back">
   <div class="rd" role="dialog" aria-modal="true" aria-labelledby="rd-title">
-    <div class="rd-title" id="rd-title">Details for a bug report</div>
-    <div class="rd-line">Personal details are already replaced with placeholders. Read it before you post it.</div>
+    <div class="rd-title" id="rd-title">{$tr('Details for a bug report')}</div>
+    <div class="rd-line">{$tr('Personal details are already replaced with placeholders. Read it before you post it.')}</div>
 
     {#if loading}
-      <div class="rd-line muted">Collecting the details…</div>
+      <div class="rd-line muted">{$tr('Collecting the details…')}</div>
     {:else if error}
       <div class="rd-warn">⚠ {error}</div>
     {:else}
       <textarea class="rd-text" readonly bind:this={area} value={text} spellcheck="false"></textarea>
       {#if copied}
-        <div class="rd-line ok">Copied. Paste it into the bug report form.</div>
+        <div class="rd-line ok">{$tr('Copied. Paste it into the bug report form.')}</div>
       {:else if copyFailed}
-        <div class="rd-warn">Could not copy it. Select the text above and copy it with Ctrl+C.</div>
+        <div class="rd-warn">{$tr('Could not copy it. Select the text above and copy it with Ctrl+C.')}</div>
       {/if}
     {/if}
 
     <div class="rd-actions">
-      <button class="rd-primary" disabled={loading || !text} onclick={() => copy()}>Copy</button>
-      <button class="rd-ghost" onclick={() => open(BUG_FORM)}>Open the bug report form</button>
-      <button class="rd-ghost" onclick={() => onclose?.()}>Close</button>
+      <button class="rd-primary" disabled={loading || !text} onclick={() => copy()}>{$tr('Copy')}</button>
+      <button class="rd-ghost" onclick={() => open(BUG_FORM)}>{$tr('Open the bug report form')}</button>
+      <button class="rd-ghost" onclick={() => onclose?.()}>{$tr('Close')}</button>
     </div>
   </div>
 </div>

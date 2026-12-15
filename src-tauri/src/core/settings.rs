@@ -66,6 +66,12 @@ pub struct Settings {
     /// filesystem cannot share it). Default on (DECISIONS C70).
     #[serde(default = "default_true")]
     pub adobe_update_snapshot: bool,
+
+    /// UI language id ("en", "zh-CN", ...). None (the default) follows the desktop's language;
+    /// an explicit value is what the user chose under Preferences → Language. Stored here with the
+    /// rest of Collider's settings instead of the webview's localStorage.
+    #[serde(default)]
+    pub language: Option<String>,
 }
 
 /// One registered prefix. `name` is the user's label — the path alone is a poor identifier
@@ -92,6 +98,7 @@ impl Default for Settings {
             selected_prefix: None,
             adobe_update_check: true,
             adobe_update_snapshot: true,
+            language: None,
         }
     }
 }
@@ -224,6 +231,9 @@ mod tests {
         assert!(s.adobe_update_check);
         assert!(s.adobe_update_snapshot);
 
+        // A config from before the language setting follows the system language (None).
+        assert_eq!(s.language, None);
+
         // load() goes through parse(), which must keep the same settings rather than defaults.
         let p = parse(CONFIG_0_1_0);
         assert_eq!(p.prefixes.len(), 1);
@@ -276,6 +286,19 @@ mod tests {
         let s = merge_patch(&stored, &serde_json::json!({ "theme": "dark", "scale_mode": "auto" })).unwrap();
         assert!(!s.adobe_update_snapshot, "an unrelated save must not reset it to on");
         assert!(s.adobe_update_check);
+    }
+
+    /// The language choice is saved with the other preferences, survives later saves of
+    /// unrelated fields, and can be cleared back to "follow the system language".
+    #[test]
+    fn language_setting_survives_an_unrelated_save_and_can_be_cleared() {
+        let stored = merge_patch(&parse(CONFIG_0_1_0), &serde_json::json!({ "language": "zh-CN" })).unwrap();
+        assert_eq!(stored.language.as_deref(), Some("zh-CN"));
+        let s = merge_patch(&stored, &serde_json::json!({ "theme": "dark" })).unwrap();
+        assert_eq!(s.language.as_deref(), Some("zh-CN"), "an unrelated save must keep the language");
+        let cleared = merge_patch(&s, &serde_json::json!({ "language": null })).unwrap();
+        assert_eq!(cleared.language, None, "null returns to following the system language");
+        assert!(merge_patch(&s, &serde_json::json!({ "language": 42 })).is_err());
     }
 
     #[test]
