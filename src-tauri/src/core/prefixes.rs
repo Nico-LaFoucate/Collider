@@ -143,6 +143,43 @@ pub fn suggest_name(path: &str) -> String {
         .unwrap_or_else(|| path.to_string())
 }
 
+/// Register the prefixes the Neutron CLI already knows about — once, and only when Collider
+/// itself knows none.
+///
+/// A first setup creates ~/Neutron-Prefixes/Programs and records it in the CLI's own registry
+/// ($XDG_DATA_HOME/neutron/prefixes.json). Collider keeps a separate registry that starts empty,
+/// and `discover()` deliberately reports only prefixes holding ADOBE apps — so right after a
+/// setup the user saw the empty-setup page while a perfectly good prefix sat on disk. The CLI's
+/// list is the authority for what exists; taking it on first run only means a prefix the user
+/// later removed from Collider (its registry is no longer empty) is never put back.
+///
+/// Returns the paths it registered (empty when it had nothing to do).
+pub fn import_from_cli() -> Vec<String> {
+    if !settings::load().prefixes.is_empty() {
+        return Vec::new();
+    }
+    let Some(data) = crate::core::xdg::data_home() else { return Vec::new() };
+    let Ok(text) = std::fs::read_to_string(data.join("neutron/prefixes.json")) else {
+        return Vec::new();
+    };
+    #[derive(serde::Deserialize)]
+    struct Registry {
+        #[serde(default)]
+        prefixes: Vec<String>,
+    }
+    let Ok(reg) = serde_json::from_str::<Registry>(&text) else { return Vec::new() };
+    let mut added = Vec::new();
+    for path in reg.prefixes {
+        if !is_prefix(Path::new(&path)) {
+            continue;                      // recorded but gone (or not a prefix): do not offer it
+        }
+        if add(&path, None).is_ok() {
+            added.push(path);              // `add` selects the first one when nothing is selected
+        }
+    }
+    added
+}
+
 fn save(mut f: impl FnMut(&mut settings::Settings)) -> Result<(), String> {
     let mut s = settings::load();
     f(&mut s);
