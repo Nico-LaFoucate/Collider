@@ -2121,12 +2121,16 @@
   .mh-app:hover .mh-app-go { color: #8fd0ff; }
   /* --- Prefixes tab ------------------------------------------------------------------ */
   .plist { display: flex; flex-direction: column; gap: 10px; }
-  .prow { display: flex; align-items: center; gap: 14px; padding: 13px 15px; border-radius: 11px;
+  /* Narrow windows: the action row wraps below the prefix card once the card would get less than
+     its 300 px basis, and its buttons wrap among themselves when one line of them is wider than the
+     row (the .pref-row pattern). It used to stay on the card's line, never shrinking, and left the
+     card ~100-250 px at 1100 px and nothing at the 760 px minimum. */
+  .prow { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 13px 15px; border-radius: 11px;
           border: 1px solid rgba(255,255,255,0.08); background: rgba(255,255,255,0.03); }
   .prow.sel { border-color: rgba(255,255,255,0.28); background: rgba(255,255,255,0.06); }
   .prow.bad { opacity: 0.6; }
   .prow.ghost-row { background: transparent; border-style: dashed; }
-  .pmain { flex: 1; min-width: 0; }
+  .pmain { flex: 1 1 300px; min-width: 0; }
   .pname { font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
   .pname-edit { font-size: 13.5px; font-weight: 600; background: rgba(0,0,0,0.35); color: inherit;
                 border: 1px solid rgba(255,255,255,0.25); border-radius: 6px; padding: 3px 7px; width: 260px; }
@@ -2139,8 +2143,8 @@
   .pfonts-label { color: rgba(255,255,255,0.32); font-size: 9.5px; letter-spacing: 0.05em;
                   text-transform: uppercase; flex-shrink: 0; }
   .pfonts-msg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .pacts { display: flex; gap: 6px; flex-shrink: 0; }
-  .pacts button { white-space: nowrap; }   /* five buttons on a row must not wrap "Repair fonts" */
+  .pacts { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+  .pacts button { white-space: nowrap; }   /* a label never breaks inside its button ("Repair fonts") */
   button.sm { padding: 5px 10px; font-size: 11.5px; }
   button.danger:hover:not(:disabled) { color: #ff6b6b; border-color: rgba(255,107,107,0.4); }
   .disc { margin-top: 18px; }
