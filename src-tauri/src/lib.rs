@@ -44,6 +44,8 @@ pub fn run() {
             commands::list_apps,
             commands::launch_app,
             commands::adopt_app,
+            commands::launch_app_with_log,
+            commands::save_text_file,
             commands::is_app_alive,
             commands::clean_exit_app,
             commands::force_quit_app,

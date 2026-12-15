@@ -181,6 +181,41 @@ pub fn launch_app(
     })
 }
 
+/// Launch an app (or a program) with its output shown live: `neutron --json --progress launch <app> --prefix <p>
+/// --console [--debug <channels>] [--scale <s>]`. Blocks until the app closes. The CLI streams NDJSON events:
+/// `{event:"launched", pid, display, neutron_wine, log, winedebug}` once it started (the pid is supervised as a plain
+/// launch's, by adopting it), `{event:"output", lines:[...]}` batches, `{event:"note", msg}`, and the terminal
+/// `{event:"result", exited, exit_code}` (or `detached`). Nothing is written to disk: no `--log` is passed.
+///
+/// ⚠️ The reader must keep reading to the end even when nobody shows the lines any more: the app writes into the
+/// CLI's pipe and the CLI into ours, and a full pipe would stall the app on its next write. run_stream reads to EOF.
+pub fn launch_console_stream(
+    app_id: &str,
+    prefix: &str,
+    channels: Option<&str>,
+    scale: Option<f64>,
+    on_event: impl FnMut(Value),
+) -> anyhow::Result<Value> {
+    let scale_str: String;
+    let mut args = vec!["launch", app_id, "--prefix", prefix, "--console"];
+    if let Some(c) = channels.map(str::trim).filter(|c| !c.is_empty()) {
+        args.push("--debug");
+        args.push(c);
+    }
+    if let Some(s) = scale {
+        scale_str = format!("{s}");
+        args.push("--scale");
+        args.push(&scale_str);
+    }
+    run_stream(&args, on_event).map_err(|e| {
+        if e.to_string().contains("unrecognized arguments: --console") {
+            anyhow!("This needs a newer Neutron. Update Neutron in Preferences, then try again.")
+        } else {
+            e
+        }
+    })
+}
+
 /// The app catalog + install status for a prefix (`neutron apps`). Returns the
 /// raw JSON object `{ "apps": [ { id, name, accent, export, installed, exe }, … ] }`
 /// that powers Collider's per-app widget grid. Pure detection — launches nothing.

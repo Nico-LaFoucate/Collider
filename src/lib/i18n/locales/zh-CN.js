@@ -493,6 +493,26 @@ export default {
 
   "Low contrast in the {names} — text may be hard to read.": "{names}对比度较低 —— 文字可能难以阅读。",
 
+  // ---- 带日志启动（应用菜单 → 带日志启动…） ----
+  "{name} — log": "{name} — 日志",
+  "Shows everything {name} and Wine print while it runs. Nothing is written to disk unless you save it.": "显示 {name} 与 Wine 运行时输出的全部内容。除非你保存，否则不会写入磁盘。",
+  "Wine debug channels (optional)": "Wine 调试通道（可选）",
+  "e.g. +tooltips,+listview": "例如 +tooltips,+listview",
+  "Traces get large quickly: name only the channels you need.": "跟踪日志增长很快：只填写需要的通道。",
+  "Starting…": "正在启动…",
+  "Running · {n} lines": "运行中 · {n} 行",
+  "{name} closed.": "{name} 已关闭。",
+  "{name} closed (exit code {code}).": "{name} 已关闭（退出代码 {code}）。",
+  "Waiting for output…": "正在等待输出…",
+  "Copied.": "已复制。",
+  "Saved to {path}": "已保存到 {path}",
+  "Save log…": "保存日志…",
+  "Hide": "隐藏",
+  "The first {n} lines were dropped to keep memory use down.": "为控制内存占用，已丢弃最早的 {n} 行。",
+  "Show log": "显示日志",
+  "Launch with log…": "带日志启动…",
+  "More launch options": "更多启动选项",
+
   // ---- 模态对话框 ----
   ", including {apps}": "，包括 {apps}",
   ": its programs, their settings and their files. Its menu entries are removed. You can restore it from your file manager's Trash until you empty the trash.": "：里面的程序、它们的设置与文件。菜单项也会一并移除。在清空回收站之前，你都可以从文件管理器的回收站里还原它。",

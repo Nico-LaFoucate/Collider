@@ -5,6 +5,7 @@
   // color via --acrgb. Wired to the generic per-app command surface.
   import { launchApp, isAppAlive, cleanExitApp, forceQuitApp, adoptApp } from "$lib/api.js";
   import { onDestroy } from "svelte";
+  import LogWindow from "$lib/LogWindow.svelte";
   import { upd, outcomeFor } from "$lib/updates.svelte.js";
   import { cardView, pickRow } from "$lib/updates-logic.js";
 
@@ -34,6 +35,12 @@
   let error = $state(null);
   let menuOpen = $state(false);
   let pollTimer = null;
+  // "Launch with log…" (LogWindow): mounted from the menu item until closed after the app ends; hidden, it keeps
+  // collecting. logLive: its launch is starting or running.
+  let logOpen = $state(false);
+  let logHidden = $state(false);
+  let logLive = $state(false);
+  let logKey = $state(0);            // a new window (fresh text) for each "Launch with log…" after the last one ended
 
   const running = $derived(step.step === "Running");
   const failed = $derived(step.step === "Failed");
@@ -123,6 +130,19 @@
   // Clicking while Running toggles the force-quit menu (Running is a status).
   function onButtonClick() { if (running) menuOpen = !menuOpen; else onLaunch(); }
 
+  function openLogWindow() {
+    menuOpen = false;
+    if (!logLive) logKey++;
+    logOpen = true; logHidden = false;
+  }
+  // The log launch started the app: supervise its pid as a plain launch's (Running, liveness poll, Force quit).
+  function onLogLaunched(pid) {
+    busy = false; action = null; handledPid = pid;
+    adoptApp(app.id, prefix, pid)
+      .then((s) => { if (s.step === "Running") { step = s; startPolling(); } })
+      .catch((e) => { error = String(e); });
+  }
+
   onDestroy(stopPolling);
 </script>
 
@@ -203,10 +223,21 @@
       </button>
       {#if running && menuOpen}
         <div class="menu">
+          {#if logOpen && logHidden}
+            <button class="menu-item" onclick={() => { menuOpen = false; logHidden = false; }}>{$tr("Show log")}</button>
+          {/if}
           <button class="menu-item danger" onclick={onForceQuit}>{$tr("Force quit {name}", { name: app.name })}</button>
+        </div>
+      {:else if !running && menuOpen}
+        <div class="menu">
+          <button class="menu-item" onclick={openLogWindow}>{$tr("Launch with log…")}</button>
         </div>
       {/if}
     </div>
+    {#if !running}
+      <button class="more-btn" title={$tr("More launch options")} aria-label={$tr("More launch options")}
+              disabled={busy || launchLocked || logLive} onclick={() => (menuOpen = !menuOpen)}>▾</button>
+    {/if}
     {#if uv.button}
       <button class="update-btn" disabled={uv.button.disabled}
               title={uv.button.reason ?? ""}
@@ -219,6 +250,16 @@
   {/if}
   {#if reasonNote}
     <div class="card-note">{reasonNote}</div>
+  {/if}
+  {#if logOpen}
+    {#key logKey}
+    <LogWindow {app} {prefix} hidden={logHidden}
+               onstart={() => { logLive = true; busy = true; action = "launch"; error = null; }}
+               onlaunched={onLogLaunched}
+               onended={() => { logLive = false; busy = false; action = null; logHidden = false; }}
+               onhide={() => (logHidden = true)}
+               onclose={() => { logOpen = false; logHidden = false; }} />
+    {/key}
   {/if}
 </article>
 
@@ -288,6 +329,11 @@
                 border: 1px solid rgba(239,159,39,0.35); background: rgba(239,159,39,0.12); color: #f2c374; }
   .update-btn:hover:not(:disabled) { background: rgba(239,159,39,0.2); }
   .update-btn:disabled { opacity: 0.5; cursor: default; }
+  /* The menu beside Launch ("Launch with log…"): the update button's geometry, neutral like a ghost button. */
+  .more-btn { flex-shrink: 0; padding: 8px 11px; border-radius: 9px; cursor: pointer; font-size: 12.5px;
+              border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.05); color: #e8e8ec; }
+  .more-btn:hover:not(:disabled) { background: rgba(255,255,255,0.1); }
+  .more-btn:disabled { opacity: 0.5; cursor: default; }
 
   @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
 </style>

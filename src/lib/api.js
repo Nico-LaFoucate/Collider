@@ -176,6 +176,21 @@ export async function adoptApp(appId, prefix, pid) {
   return await invoke("adopt_app", { appId, prefix, pid });
 }
 
+/** "Launch with log…": launch an app with its output streamed until it closes (`neutron launch --console`,
+ *  `--debug <channels>` when given). onEvent receives {event:"launched", pid, winedebug, ...} once it started,
+ *  {event:"output", lines:[...]} batches, {event:"note", msg}; resolves with the terminal
+ *  {event:"result", exited, exit_code} when the app has closed. Nothing is written to disk. */
+export async function launchAppWithLog(appId, prefix, channels, onEvent) {
+  const channel = new Channel();
+  channel.onmessage = (ev) => onEvent?.(ev);
+  return await invoke("launch_app_with_log", { appId, prefix, channels: channels || null, onEvent: channel });
+}
+
+/** Write text to a file the user chose in the save dialog. */
+export async function saveTextFile(path, text) {
+  return await invoke("save_text_file", { path, text });
+}
+
 /** Auto-detected clean exit for `appId` in `prefix` (user closed it). Resets to idle. */
 export async function cleanExitApp(appId, prefix) {
   return await invoke("clean_exit_app", { appId, prefix });

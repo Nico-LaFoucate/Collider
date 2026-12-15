@@ -335,6 +335,40 @@ pub async fn launch_app(
     launch_off_main(state.sessions.clone(), app_id, prefix, project).await
 }
 
+/// "Launch with log…": launch `app_id` in `prefix` with its output streamed to `on_event` until it closes
+/// (`neutron launch --console`, optionally `--debug <channels>`). The same steps before the launch as launch_app
+/// (display fix and decoration, best-effort; the primary monitor's scale). The page adopts the pid from the
+/// `launched` event, so the card shows Running and Force quit works as for a plain launch. Resolves with the
+/// CLI's `result` when the app has closed. Nothing is written to disk here.
+#[tauri::command]
+pub async fn launch_app_with_log(
+    app_id: String,
+    prefix: String,
+    channels: Option<String>,
+    on_event: tauri::ipc::Channel<Value>,
+) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Err(e) = crate::neutron::apply_display_fix(&prefix) {
+            eprintln!("[collider] display fix skipped: {e}");
+        }
+        let _ = crate::core::decoration::apply(&prefix);
+        let scale = crate::core::settings::effective_scale();
+        crate::neutron::launch_console_stream(&app_id, &prefix, channels.as_deref(), scale, |ev| {
+            let _ = on_event.send(ev);
+        })
+        .map_err(estr)
+    })
+    .await
+    .map_err(estr)?
+}
+
+/// Write `text` to `path`, a file the user picked in the save dialog ("Save log…" in the log window). The only
+/// place a launch's log reaches the disk from Collider.
+#[tauri::command]
+pub async fn save_text_file(path: String, text: String) -> Result<(), String> {
+    off_main(move || std::fs::write(&path, text).map_err(|e| format!("could not save {path}: {e}"))).await
+}
+
 /// Adopt an already-running app (started from the application menu, or left over from a previous
 /// Collider run) so the GUI can supervise and force-quit it. The frontend calls this when
 /// `list_apps` reports `running: true` for an app it has no session for.
