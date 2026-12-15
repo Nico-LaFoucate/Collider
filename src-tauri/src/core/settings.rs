@@ -267,13 +267,53 @@ fn save_to(p: &std::path::Path, s: &Settings) -> std::io::Result<()> {
     if let Some(dir) = p.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    if let Some(kept) = keep_aside(p)? {
+    let json = serde_json::to_string_pretty(s)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+    // Atomic: the new settings go to config.json.tmp in the same folder and are synced to disk,
+    // then renamed over config.json. A crash or a full disk mid-write can no longer leave a
+    // truncated config.json (std::fs::write truncated the file first, then wrote); on any write
+    // error the old file is untouched and the error is returned.
+    let tmp = tmp_path(p);
+    if let Err(e) = write_synced(&tmp, json.as_bytes()) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    let kept = match keep_aside(p) {
+        Ok(k) => k,
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+    };
+    if let Some(kept) = kept {
         eprintln!("[collider] settings: {} could not be read as settings; kept it as {} \
                    and wrote a new one", p.display(), kept.display());
     }
-    let json = serde_json::to_string_pretty(s)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
-    std::fs::write(p, json)
+    if let Err(e) = std::fs::rename(&tmp, p) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    // The rename itself reaches the disk with the folder's metadata; best effort.
+    if let Some(dir) = p.parent() {
+        if let Ok(d) = std::fs::File::open(dir) {
+            let _ = d.sync_all();
+        }
+    }
+    Ok(())
+}
+
+/// config.json -> config.json.tmp (same folder, so the rename never crosses filesystems).
+fn tmp_path(p: &std::path::Path) -> PathBuf {
+    let mut name = p.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+    name.push(".tmp");
+    p.with_file_name(name)
+}
+
+fn write_synced(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut f = std::fs::File::create(path)?;
+    f.write_all(bytes)?;
+    f.sync_all()
 }
 
 /// Before a save: a config file that is not a JSON object (invalid JSON, a truncated write, the
@@ -712,6 +752,41 @@ mod tests {
         std::fs::write(&p, "[]").unwrap();
         save_to(&p, &s).unwrap();
         assert_eq!(kept_files(&dir).len(), 3);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A save that cannot write leaves the old file byte-identical and returns the error; nothing
+    /// is left behind. (config.json.tmp made a directory: creating the temp file fails, the same
+    /// point a full disk or a read-only folder fails.)
+    #[test]
+    fn a_failed_write_leaves_the_old_file_untouched() {
+        let dir = scratch("atomic-fail");
+        let p = dir.join("config.json");
+        std::fs::write(&p, CONFIG_FULL).unwrap();
+        std::fs::create_dir(dir.join("config.json.tmp")).unwrap();
+        assert!(save_to(&p, &Settings::default()).is_err(), "the error is returned");
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), CONFIG_FULL, "old file byte-identical");
+        // the same for a broken old file: it is neither replaced nor moved aside
+        std::fs::write(&p, "{ broken").unwrap();
+        assert!(save_to(&p, &Settings::default()).is_err());
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "{ broken");
+        assert!(kept_files(&dir).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A normal save goes through config.json.tmp and leaves only config.json, which reads back
+    /// as the same settings.
+    #[test]
+    fn an_atomic_save_round_trips_and_leaves_no_temp_file() {
+        let dir = scratch("atomic-ok");
+        let p = dir.join("config.json");
+        std::fs::write(&p, "{\"theme\": \"light\"}").unwrap(); // an older, shorter file
+        let s = parse(CONFIG_FULL);
+        save_to(&p, &s).unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), CONFIG_FULL);
+        let names: Vec<String> = std::fs::read_dir(&dir).unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, ["config.json"]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
