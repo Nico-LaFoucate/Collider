@@ -146,30 +146,23 @@ pub fn suggest_name(path: &str) -> String {
 /// Register the prefixes the Neutron CLI already knows about — once, and only when Collider
 /// itself knows none.
 ///
-/// A first setup creates ~/Neutron-Prefixes/Programs and records it in the CLI's own registry
-/// ($XDG_DATA_HOME/neutron/prefixes.json). Collider keeps a separate registry that starts empty,
-/// and `discover()` deliberately reports only prefixes holding ADOBE apps — so right after a
-/// setup the user saw the empty-setup page while a perfectly good prefix sat on disk. The CLI's
-/// list is the authority for what exists; taking it on first run only means a prefix the user
-/// later removed from Collider (its registry is no longer empty) is never put back.
+/// A first setup creates a prefix (for example ~/Neutron-Prefixes/Programs) and records it with
+/// the Neutron CLI. Collider keeps a separate registry that starts empty, and `discover()`
+/// deliberately reports only prefixes holding ADOBE apps — so right after a setup the user saw
+/// the empty-setup page while a perfectly good prefix sat on disk. The CLI is the source of truth
+/// for what exists (`neutron prefix list`, through `neutron::prefix_list`); taking its list on
+/// first run only means a prefix the user later removed from Collider (its registry is no longer
+/// empty) is never put back.
 ///
-/// Returns the paths it registered (empty when it had nothing to do).
+/// Returns the paths it registered (empty when it had nothing to do, or when the CLI is not
+/// available yet).
 pub fn import_from_cli() -> Vec<String> {
     if !settings::load().prefixes.is_empty() {
         return Vec::new();
     }
-    let Some(data) = crate::core::xdg::data_home() else { return Vec::new() };
-    let Ok(text) = std::fs::read_to_string(data.join("neutron/prefixes.json")) else {
-        return Vec::new();
-    };
-    #[derive(serde::Deserialize)]
-    struct Registry {
-        #[serde(default)]
-        prefixes: Vec<String>,
-    }
-    let Ok(reg) = serde_json::from_str::<Registry>(&text) else { return Vec::new() };
+    let Ok(list) = crate::neutron::prefix_list() else { return Vec::new() };
     let mut added = Vec::new();
-    for path in reg.prefixes {
+    for path in cli_prefix_paths(&list) {
         if !is_prefix(Path::new(&path)) {
             continue;                      // recorded but gone (or not a prefix): do not offer it
         }
@@ -178,6 +171,17 @@ pub fn import_from_cli() -> Vec<String> {
         }
     }
     added
+}
+
+/// The paths in `neutron --json prefix list` (the CLI's `{"ok": true, "prefixes": [{path, ...}]}`).
+fn cli_prefix_paths(list: &serde_json::Value) -> Vec<String> {
+    list.get("prefixes")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|p| p.get("path").and_then(serde_json::Value::as_str))
+        .map(str::to_string)
+        .collect()
 }
 
 fn save(mut f: impl FnMut(&mut settings::Settings)) -> Result<(), String> {
@@ -236,4 +240,24 @@ pub fn selected() -> Option<String> {
     s.selected_prefix
         .filter(|p| valid(p))
         .or_else(|| s.prefixes.iter().map(|e| e.path.clone()).find(valid))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_prefix_list_paths_come_from_the_cli_payload() {
+        let list = serde_json::json!({
+            "ok": true,
+            "prefixes": [
+                { "path": "/p/one", "valid": true, "recorded": true, "menu_entries": 2, "mudhut_busy": false },
+                { "path": "/p/two", "valid": false, "recorded": false, "menu_entries": 0, "mudhut_busy": false },
+                { "valid": true }
+            ]
+        });
+        assert_eq!(cli_prefix_paths(&list), vec!["/p/one".to_string(), "/p/two".to_string()]);
+        assert!(cli_prefix_paths(&serde_json::json!({ "ok": true })).is_empty());
+        assert!(cli_prefix_paths(&serde_json::json!({ "ok": true, "prefixes": null })).is_empty());
+    }
 }
