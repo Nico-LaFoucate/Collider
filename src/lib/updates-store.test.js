@@ -7,7 +7,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { compileModule } from "svelte/compiler";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, cpSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -22,6 +22,8 @@ writeFileSync(join(cache, "api.js"), `
   export async function updateAdobeApps(args) { fake.calls.push(["update", args]); return fake.update(args); }
   export async function installApp(args) { fake.calls.push(["install", args]); return fake.install(args); }
 `);
+// updates-logic.js imports the i18n helper relatively; copy it so the cached copy resolves.
+cpSync(join(here, "i18n"), join(cache, "i18n"), { recursive: true });
 writeFileSync(join(cache, "updates-logic.js"), readFileSync(join(here, "updates-logic.js"), "utf8"));
 const src = readFileSync(join(here, "updates.svelte.js"), "utf8");
 const js = compileModule(src, { filename: "updates.svelte.js", generate: "client" }).js.code

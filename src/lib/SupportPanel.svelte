@@ -1,4 +1,5 @@
 <script>
+  import { tr } from "$lib/i18n";
   // Support: the ways to fund Neutron, in the website's own words (neutronproject.org/#support), and where a
   // problem goes instead. Links open in the desktop's browser through openLink (api.js), as ReportDialog's do.
   import { onMount } from "svelte";
@@ -24,24 +25,23 @@
 </script>
 
 <div class="sp">
-  <div class="sp-lead">Neutron was made for free, and every donation helps keep the project alive and in development.</div>
+  <div class="sp-lead">{$tr('Neutron was made for free, and every donation helps keep the project alive and in development.')}</div>
 
   <div class="sp-ways">
     {#each WAYS as w}
       <div class="sp-card">
         <div class="sp-name">{w.name}</div>
-        <div class="sp-body">{w.body}</div>
-        <button class="sp-primary" onclick={() => open(w.url)}>{w.label}</button>
+        <div class="sp-body">{$tr(w.body)}</div>
+        <button class="sp-primary" onclick={() => open(w.url)}>{$tr(w.label)}</button>
       </div>
     {/each}
   </div>
 
   <div class="sp-card">
-    <div class="sp-name">Studios and companies</div>
+    <div class="sp-name">{$tr('Studios and companies')}</div>
     <div class="sp-body">
-      For businesses that want to sponsor the project, or get in touch about funding a specific part of its
-      development. Put <b>NEUTRON</b> or <b>COLLIDER</b> in the subject line so it reaches the right place. Bug
-      reports go to GitHub Issues, not this address.
+      {$tr('For businesses that want to sponsor the project, or get in touch about funding a specific part of its development. Put')}
+      <b>NEUTRON</b> {$tr('or')} <b>COLLIDER</b>{$tr(' in the subject line so it reaches the right place. Bug reports go to GitHub Issues, not this address.')}
     </div>
     <button class="sp-ghost" onclick={() => open(STUDIOS)}>contact@neutronproject.org</button>
   </div>
@@ -51,7 +51,7 @@
     <span class="sep">·</span>
     <button class="sp-link" onclick={() => open(SITE)}>neutronproject.org</button>
     <span class="sep">·</span>
-    <button class="sp-link" onclick={() => open(BUG_FORM)}>Report a problem</button>
+    <button class="sp-link" onclick={() => open(BUG_FORM)}>{$tr('Report a problem')}</button>
   </div>
 </div>
 
