@@ -638,6 +638,31 @@ pub async fn install_app(
     .map_err(estr)?
 }
 
+/// "Remove…" in an app's menu: remove one Adobe app from `prefix` with Adobe's own uninstaller
+/// (`mudhut remove`, see mudhut::remove_stream), streaming its events to `on_event`. The dialog
+/// calls it first with `dry_run` (what Mud Hut would remove, nothing changes), then without it
+/// once the user confirms. `version`: the year of the card's install, passed when Mud Hut lists
+/// more than one installed version of the app. Resolves with Mud Hut's terminal object as data
+/// (`result`, or `error` with `ok:false`: refused because an app is open, a copy without Adobe's
+/// records, ...); rejects only when Mud Hut could not run or said nothing.
+#[tauri::command]
+pub async fn remove_adobe_app(
+    app: String,
+    prefix: String,
+    version: Option<String>,
+    dry_run: bool,
+    on_event: tauri::ipc::Channel<Value>,
+) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::mudhut::remove_stream(&app, &prefix, version.as_deref(), dry_run, |ev| {
+            let _ = on_event.send(ev);
+        })
+        .map_err(estr)
+    })
+    .await
+    .map_err(estr)?
+}
+
 /// Update Adobe apps in one prefix (`mudhut update`), streaming every event to `on_event`.
 /// Resolves with Mud Hut's terminal object AS DATA whatever the outcome (see
 /// mudhut::update_stream): the `result` (`exit` added when non-zero), or the `error` with

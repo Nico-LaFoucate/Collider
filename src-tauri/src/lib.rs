@@ -68,6 +68,7 @@ pub fn run() {
             // Adobe app updates (Mud Hut check-updates / update)
             commands::check_adobe_updates,
             commands::update_adobe_apps,
+            commands::remove_adobe_app,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Collider");

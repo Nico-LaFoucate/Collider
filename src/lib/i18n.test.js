@@ -39,6 +39,8 @@ const DYNAMIC_KEYS = [
   "Starting", "Checking", "Downloading", "Backing up", "Installing", "Setting up",
   "Checking the result", "Waiting for apps to close", "Putting the backup back",
   "install", "update", "Updating",
+  // app-remove.js STAGE_KEYS
+  "Removing it with Adobe's uninstaller…", "Updating the menu entries…",
   "Speech-to-text languages (about 14.5 GB)",
   "They turn speech into text for captions. Creative Cloud doesn't install them by default either.",
   "This copy came from Windows, so Mud Hut first registers it with Adobe's installer, then updates it.",

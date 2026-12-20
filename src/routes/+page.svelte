@@ -10,6 +10,7 @@
   import AppCard from "$lib/AppCard.svelte";
   import { versionChoice, untestedOnlyChoice, UNTESTED_HELP } from "$lib/install-choice.js";
   import UpdateDialog from "$lib/UpdateDialog.svelte";
+  import RemoveDialog from "$lib/RemoveDialog.svelte";
   import ReportDialog from "$lib/ReportDialog.svelte";
   import PluginsPanel from "$lib/PluginsPanel.svelte";
   import SupportPanel from "$lib/SupportPanel.svelte";
@@ -531,6 +532,7 @@
   // Every entry point (card, Apps header, Mud Hut's Updates view, the Prefixes line) builds a
   // request and opens the ONE dialog; confirming runs Mud Hut through the shared store.
   let udReq = $state(null);
+  let rmReq = $state(null);          // "Remove…" from an app card: { prefix, app, row, version } (RemoveDialog)
   let reportOpen = $state(false);   // "Copy details" (ReportDialog): `neutron report` for the selected prefix
   const prefixName = (p) => prefixes.find((x) => x.path === p)?.name ?? p;
   const neutronBusy = $derived(nrun.phase === "running");
@@ -1131,7 +1133,8 @@
       <!-- One widget per installed app, tinted to its brand color. -->
       {#each apps as app (app.id)}
         <AppCard {app} {prefix} {info} {neutronBusy}
-                 onupdate={(action, row) => openUpdate(prefix, action, row)} onexit={onAppExit} />
+                 onupdate={(action, row) => openUpdate(prefix, action, row)} onexit={onAppExit}
+                 onremove={(row, version) => (rmReq = { prefix, app: { id: app.id, name: row.name ?? app.name }, row, version })} />
       {/each}
       {#if apps.length === 0}
         <div class="empty-apps">{$tr('No apps detected in this prefix — hit ↻ Refresh.')}</div>
@@ -1888,6 +1891,14 @@
     <UpdateDialog req={udReq} prefixName={prefixName(udReq.prefix)}
                   snapshot={settings.adobe_update_snapshot !== false}
                   onconfirm={onUpdateConfirm} oncancel={() => (udReq = null)} />
+  {/if}
+
+  {#if rmReq}
+    <!-- "Remove…" from an Adobe app's menu: Mud Hut removes it; the app list is re-read behind the
+         dialog once it has, and the dialog stays with the outcome until closed. -->
+    <RemoveDialog req={rmReq} prefixName={prefixName(rmReq.prefix)}
+                  onremoved={() => { if (rmReq?.prefix === prefix) refresh(); }}
+                  onclose={() => (rmReq = null)} />
   {/if}
 
   {#if reportOpen}

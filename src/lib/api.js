@@ -321,6 +321,19 @@ export async function updateAdobeApps({ prefix, apps, to = null, allowUnverified
   return await invoke("update_adobe_apps", { prefix, apps, to, allowUnverified, noSnapshot, onEvent: channel });
 }
 
+/** "Remove…" in an app's menu: remove one Adobe app from `prefix` with Adobe's own uninstaller
+ *  (`mudhut remove`), streaming progress ({stage, pct, msg}) and note events to `onEvent`. `dryRun`:
+ *  only what Mud Hut would remove ({ok, dry_run, would_remove:{version, year, dir}, settings_kept}),
+ *  nothing changes. `version`: the card's year, when more than one version is installed. Resolves
+ *  with Mud Hut's terminal object as data: the result ({ok, removed:[{version, year, left_in_place}],
+ *  settings_kept, provisioned}) or the error ({ok:false, code, exit, message, apps_running,
+ *  prefix_changed}). Rejects only when Mud Hut could not run or said nothing. */
+export async function removeAdobeApp({ app, prefix, version = null, dryRun = false, onEvent }) {
+  const channel = new Channel();
+  channel.onmessage = (ev) => onEvent?.(ev);
+  return await invoke("remove_adobe_app", { app, prefix, version, dryRun, onEvent: channel });
+}
+
 /** Open a link (https: or mailto:) in the desktop's browser or mail app. Goes through Rust so the
  *  browser gets an activation token from this window and comes to the front (Collider#3). */
 // A folder chosen in GTK's folder dialog, or null when cancelled. Not the dialog plugin's open(): see

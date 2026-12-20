@@ -438,6 +438,79 @@ fn update_stream_with(
     Err(anyhow!("mudhut update finished without a result"))
 }
 
+/// `mudhut remove APP --prefix P [--version Y] [--dry-run]`: the argv after `--json`.
+fn remove_args(app: &str, prefix: &str, version: Option<&str>, dry_run: bool) -> Vec<String> {
+    let mut args: Vec<String> = vec!["remove".into(), app.into(), "--prefix".into(), prefix.into()];
+    if let Some(v) = version.map(str::trim).filter(|v| !v.is_empty()) {
+        args.push("--version".into());
+        args.push(v.into());
+    }
+    if dry_run {
+        args.push("--dry-run".into());
+    }
+    args
+}
+
+/// Remove one Adobe app from a prefix with Adobe's own uninstaller (`mudhut --json remove`, Mud Hut
+/// 0.3.14+), STREAMING its `progress`/`note` events to `on_event`. Mud Hut does the work and makes
+/// every decision: which version (`version` = the year the user picked, needed when more than one
+/// is installed), refusing a copy without Adobe's records, refusing while any Adobe app in the
+/// prefix is open (exit 3), keeping the user's settings, removing the menu entry. Collider only
+/// passes the user's choice and shows the answer.
+///
+/// `dry_run`: what Mud Hut would remove (`would_remove`), changing nothing; the confirmation dialog
+/// shows it before anything happens.
+///
+/// Every outcome comes back as DATA, like update_stream: the terminal `result` (`exit` added when
+/// non-zero), or the terminal `error` with `ok:false` and `exit`, keeping Mud Hut's `code`,
+/// `message`, `apps_running` and `prefix_changed` ("Close Photoshop first. ... Nothing was changed."
+/// is a refusal, not a failure). Only a run that produced neither is an Err; a Mud Hut older than
+/// 0.3.14 (no `remove` command) is one, with its own usage text.
+///
+/// The real removal runs in its own session: closing Collider must not cut Adobe's uninstaller off
+/// halfway.
+pub fn remove_stream(
+    app: &str,
+    prefix: &str,
+    version: Option<&str>,
+    dry_run: bool,
+    mut on_event: impl FnMut(Value),
+) -> anyhow::Result<Value> {
+    remove_stream_with(&mudhut_bin(), app, prefix, version, dry_run, &mut on_event)
+}
+
+fn remove_stream_with(
+    bin: &str,
+    app: &str,
+    prefix: &str,
+    version: Option<&str>,
+    dry_run: bool,
+    on_event: &mut dyn FnMut(Value),
+) -> anyhow::Result<Value> {
+    if app.trim().is_empty() || prefix.trim().is_empty() {
+        return Err(anyhow!("no app or prefix to remove from"));
+    }
+    let s = stream_with(bin, &remove_args(app, prefix, version, dry_run), !dry_run, on_event)?;
+    let exit = s.exit.map(Value::from).unwrap_or(Value::Null);
+    if let Some(mut r) = s.result {
+        if s.exit != Some(0) {
+            r["exit"] = exit;
+        }
+        return Ok(r);
+    }
+    if let Some(mut e) = s.error {
+        e["ok"] = Value::Bool(false);
+        if e.get("exit").is_none() {
+            e["exit"] = exit;
+        }
+        return Ok(e);
+    }
+    Err(anyhow!(
+        "mudhut remove exited with {} and reported no result. Removing an app needs Mud Hut 0.3.14 or newer.",
+        exit_label(s.exit)
+    ))
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -926,6 +999,128 @@ pub(crate) mod tests {
         let e = install_stream_with(&bin, "audition", "download", &prefix, None, &o, &mut |_| {}).unwrap_err();
         println!("without --allow-unverified: {e}");
         assert!(e.to_string().contains("is not yet tested by Neutron"), "{e}");
+    }
+
+    fn run_remove(f: &Fake, version: Option<&str>, dry_run: bool) -> (anyhow::Result<Value>, Vec<Value>) {
+        let mut seen = Vec::new();
+        let r = remove_stream_with(&f.bin, "mediaencoder", "/home/u/Neutron Prefixes/Adobe 2026", version, dry_run,
+                                   &mut |v| seen.push(v));
+        (r, seen)
+    }
+
+    #[test]
+    fn remove_argv_is_exact() {
+        let f = fake_output("{\"event\":\"result\",\"ok\":true}\n", "", 0);
+        run_remove(&f, None, true).0.unwrap();
+        assert_eq!(argv(&f), ["--json", "remove", "mediaencoder", "--prefix", "/home/u/Neutron Prefixes/Adobe 2026", "--dry-run"]);
+        run_remove(&f, Some("2025"), true).0.unwrap();
+        assert_eq!(argv(&f), ["--json", "remove", "mediaencoder", "--prefix", "/home/u/Neutron Prefixes/Adobe 2026",
+                              "--version", "2025", "--dry-run"]);
+        run_remove(&f, Some("2026"), false).0.unwrap();
+        assert_eq!(argv(&f), ["--json", "remove", "mediaencoder", "--prefix", "/home/u/Neutron Prefixes/Adobe 2026",
+                              "--version", "2026"]);
+        // An empty year (Lightroom Classic's folder has none) is no --version at all.
+        run_remove(&f, Some(" "), false).0.unwrap();
+        assert_eq!(argv(&f), ["--json", "remove", "mediaencoder", "--prefix", "/home/u/Neutron Prefixes/Adobe 2026"]);
+    }
+
+    /// What the real Mud Hut 0.3.14 prints for `--json remove mediaencoder --dry-run` (cmd_remove).
+    #[test]
+    fn remove_dry_run_passes_what_it_would_remove_through() {
+        let f = fake_output(concat!(
+            r#"{"event":"result","ok":true,"dry_run":true,"app":"mediaencoder","prefix":"/p","would_remove":{"version":"26.5.2.2","codex":"26.5","year":"2026","dir":"C:\\Program Files\\Adobe\\Adobe Media Encoder 2026"},"settings_kept":true}"#, "\n"), "", 0);
+        let r = run_remove(&f, None, true).0.unwrap();
+        assert_eq!(r["dry_run"], true);
+        assert_eq!(r["would_remove"]["year"], "2026");
+        assert_eq!(r["would_remove"]["dir"], "C:\\Program Files\\Adobe\\Adobe Media Encoder 2026");
+        assert_eq!(r["settings_kept"], true);
+        assert!(r.get("exit").is_none());
+    }
+
+    #[test]
+    fn remove_streams_progress_then_the_result() {
+        let f = fake_output(concat!(
+            r#"{"event":"progress","stage":"remove","pct":20,"msg":"removing Media Encoder 2026 (26.5.2.2) with Adobe's uninstaller (your settings stay)"}"#, "\n",
+            "wine: some interleaved line\n",
+            r#"{"event":"progress","stage":"provision","pct":80,"msg":"neutron prefix provision"}"#, "\n",
+            r#"{"event":"result","ok":true,"app":"mediaencoder","prefix":"/p","removed":[{"version":"26.5.2.2","year":"2026","removed":true}],"settings_kept":true,"provisioned":true}"#, "\n"), "", 0);
+        let (r, seen) = run_remove(&f, None, false);
+        let r = r.unwrap();
+        assert_eq!(r["removed"][0]["removed"], true);
+        assert_eq!(r["provisioned"], true);
+        assert_eq!(seen.len(), 3);
+        assert_eq!(seen[1]["stage"], "provision");
+    }
+
+    /// Mud Hut's refusals (an Adobe app is open: exit 3; a copied install, two versions and none
+    /// named, not installed: exit 1) are data with its own sentence, never an Err.
+    #[test]
+    fn remove_refusals_are_data_with_mudhuts_message() {
+        for (code, exit, extra) in [
+            ("app-running", 3, r#","apps_running":["Photoshop"]"#),
+            ("not-removable", 1, r#","dir":"/p/drive_c/Program Files/Adobe/Adobe Audition 2026""#),
+            ("ambiguous", 1, r#","versions":["25.6.0.11","26.5.2.2"]"#),
+            ("not-installed", 1, ""),
+        ] {
+            let f = fake_output(&format!(
+                "{{\"event\":\"error\",\"code\":\"{code}\",\"exit\":{exit},\"prefix_changed\":false{extra},\"message\":\"Nothing was changed.\"}}\n"),
+                "", exit);
+            let r = run_remove(&f, None, true).0.unwrap();
+            assert_eq!(r["ok"], false, "{code}");
+            assert_eq!(r["code"], code);
+            assert_eq!(r["exit"], exit);
+            assert_eq!(r["prefix_changed"], false);
+            assert_eq!(r["message"], "Nothing was changed.");
+        }
+        // An error event without its own `exit` gets the process's.
+        let f = fake_output("{\"event\":\"error\",\"code\":\"bad-prefix\",\"message\":\"m\"}\n", "", 2);
+        assert_eq!(run_remove(&f, None, true).0.unwrap()["exit"], 2);
+    }
+
+    /// A Mud Hut without `remove` (0.3.13 and older) prints clap's usage on stderr and exits 2.
+    #[test]
+    fn remove_on_an_older_mudhut_names_the_version_it_needs() {
+        let f = fake_output("", "error: unrecognized subcommand 'remove'\n", 2);
+        let e = run_remove(&f, None, true).0.unwrap_err();
+        assert!(e.to_string().contains("code 2") && e.to_string().contains("0.3.14"), "{e}");
+    }
+
+    #[test]
+    fn remove_without_an_app_or_prefix_runs_nothing() {
+        let f = fake_output("{\"event\":\"result\",\"ok\":true}\n", "", 0);
+        assert!(remove_stream_with(&f.bin, "", "/p", None, true, &mut |_| {}).is_err());
+        assert!(remove_stream_with(&f.bin, "bridge", " ", None, false, &mut |_| {}).is_err());
+        assert!(argv(&f).is_empty(), "mudhut must not have run");
+    }
+
+    /// The real removal runs in its own session (closing Collider must not stop Adobe's
+    /// uninstaller); the dry run is a quick read and stays in Collider's.
+    #[test]
+    fn remove_runs_in_its_own_session_and_the_dry_run_does_not() {
+        let f = fake(
+            "sid=$(cut -d' ' -f6 /proc/$$/stat)\n\
+             echo \"{\\\"event\\\":\\\"result\\\",\\\"ok\\\":true,\\\"pid\\\":$$,\\\"sid\\\":$sid}\"\n",
+        );
+        let r = run_remove(&f, None, false).0.unwrap();
+        assert_eq!(r["pid"], r["sid"], "{r}");
+        let r = run_remove(&f, None, true).0.unwrap();
+        assert_ne!(r["pid"], r["sid"], "{r}");
+    }
+
+    /// Collider's remove argv against the REAL Mud Hut, dry run only (nothing changes): a prefix
+    /// that is not one is refused as data. Run in the lab only:
+    ///   COLLIDER_REAL_MUDHUT=<path to mudhut 0.3.14+> cargo test -- --ignored real_mudhut_remove
+    #[test]
+    #[ignore]
+    fn real_mudhut_remove_dry_run() {
+        let bin = std::env::var("COLLIDER_REAL_MUDHUT").expect("COLLIDER_REAL_MUDHUT");
+        let prefix = std::env::temp_dir().join("collider-real-mudhut-remove-not-a-prefix");
+        let r = remove_stream_with(&bin, "mediaencoder", &prefix.to_string_lossy(), Some("2026"), true, &mut |_| {})
+            .expect("the real Mud Hut must accept Collider's remove argv");
+        println!("result: {r}");
+        assert_eq!(r["ok"], false);
+        assert_eq!(r["code"], "bad-prefix");
+        assert!(!prefix.exists());
     }
 
     #[test]

@@ -8,12 +8,14 @@
   import LogWindow from "$lib/LogWindow.svelte";
   import { upd, outcomeFor } from "$lib/updates.svelte.js";
   import { cardView, pickRow } from "$lib/updates-logic.js";
+  import { removableRow, removeVersion } from "$lib/app-remove.js";
 
   // app = { id, name, accent, export, installed }; info = shared prefix info.
   // neutronBusy: a Neutron update is running (Adobe updates wait for it).
   // onupdate(action, row): the user clicked the update button; the page opens the dialog.
   // onexit(): the app was closed, so what is open in the prefix changed.
-  let { app, prefix, info = null, neutronBusy = false, onupdate = null, onexit = null } = $props();
+  // onremove(row, version): the user chose "Remove…"; the page opens the confirmation (RemoveDialog).
+  let { app, prefix, info = null, neutronBusy = false, onupdate = null, onexit = null, onremove = null } = $props();
 
   // Adobe-style 2-letter badge; fall back to the first two name letters.
   const BADGES = { premiere: "Pr", photoshop: "Ps", lightroom: "Lr", lightroomcc: "Lr",
@@ -143,10 +145,38 @@
       .catch((e) => { error = String(e); });
   }
 
+  // "Remove…" (Neutron Discussion #73): offered on an Adobe app card when Mud Hut lists this install
+  // and could remove it (app-remove.js); never on a program card. Mud Hut does the removal.
+  const removeRow = $derived(onremove ? removableRow(app, upd.prefixes[prefix]?.apps) : null);
+  function openRemove() {
+    menuOpen = false;
+    if (removeRow) onremove?.(removeRow, removeVersion(upd.prefixes[prefix]?.apps, removeRow));
+  }
+
+  // The menu opens from the ▾ button, the Running button, or a right-click anywhere on the card
+  // (what a tester tried first). Selectable text keeps the desktop's own menu (Copy). It opens
+  // only when its button could: not while launching, updating or streaming a log.
+  const menuBlocked = $derived(!running && (busy || launchLocked || logLive));
+  function onContextMenu(e) {
+    if (e.target?.closest?.(".sel, input, textarea, code")) return;
+    e.preventDefault();
+    if (!menuBlocked) menuOpen = true;
+  }
+  // A click (or right-click) anywhere else closes it.
+  let menuEl = $state(null), moreEl = $state(null), primaryEl = $state(null);
+  function onWindowPointerDown(e) {
+    if (!menuOpen) return;
+    if ([menuEl, moreEl, primaryEl].some((el) => el?.contains(e.target))) return;
+    menuOpen = false;
+  }
+  function onWindowKeydown(e) { if (menuOpen && e.key === "Escape") menuOpen = false; }
+
   onDestroy(stopPolling);
 </script>
 
-<article class="card" style="--acrgb: {acrgb}; --ac: {app.accent};">
+<svelte:window onpointerdown={onWindowPointerDown} onkeydown={onWindowKeydown} />
+
+<article class="card" style="--acrgb: {acrgb}; --ac: {app.accent};" oncontextmenu={onContextMenu}>
   <div class="card-head">
     {#if app.icon}
       <img class="badge-img" src={app.icon} alt={app.name} />
@@ -215,28 +245,31 @@
 
   <div class="actions">
     <div class="launch-wrap">
-      <button class="primary {buttonClass}" class:locked={launchLocked} onclick={onButtonClick}
+      <button class="primary {buttonClass}" class:locked={launchLocked} onclick={onButtonClick} bind:this={primaryEl}
               disabled={busy || launchLocked} title={launchLocked ? uv.launchLock : ""}>
         {#if running}<span class="run-dot"></span>{/if}
         <span class="btn-label">{buttonLabel}</span>
         {#if busy}<span class="progress" style="width: {progress * 100}%"></span>{/if}
       </button>
       {#if running && menuOpen}
-        <div class="menu">
+        <div class="menu" bind:this={menuEl}>
           {#if logOpen && logHidden}
             <button class="menu-item" onclick={() => { menuOpen = false; logHidden = false; }}>{$tr("Show log")}</button>
           {/if}
           <button class="menu-item danger" onclick={onForceQuit}>{$tr("Force quit {name}", { name: app.name })}</button>
         </div>
       {:else if !running && menuOpen}
-        <div class="menu">
+        <div class="menu" bind:this={menuEl}>
           <button class="menu-item" onclick={openLogWindow}>{$tr("Launch with log…")}</button>
+          {#if removeRow}
+            <button class="menu-item danger" onclick={openRemove}>{$tr("Remove…")}</button>
+          {/if}
         </div>
       {/if}
     </div>
     {#if !running}
-      <button class="more-btn" title={$tr("More launch options")} aria-label={$tr("More launch options")}
-              disabled={busy || launchLocked || logLive} onclick={() => (menuOpen = !menuOpen)}>▾</button>
+      <button class="more-btn" title={$tr("More options")} aria-label={$tr("More options")} bind:this={moreEl}
+              disabled={menuBlocked} onclick={() => (menuOpen = !menuOpen)}>▾</button>
     {/if}
     {#if uv.button}
       <button class="update-btn" disabled={uv.button.disabled}
@@ -329,7 +362,7 @@
                 border: 1px solid rgba(239,159,39,0.35); background: rgba(239,159,39,0.12); color: #f2c374; }
   .update-btn:hover:not(:disabled) { background: rgba(239,159,39,0.2); }
   .update-btn:disabled { opacity: 0.5; cursor: default; }
-  /* The menu beside Launch ("Launch with log…"): the update button's geometry, neutral like a ghost button. */
+  /* The menu beside Launch ("Launch with log…", "Remove…"): the update button's geometry, neutral like a ghost button. */
   .more-btn { flex-shrink: 0; padding: 8px 11px; border-radius: 9px; cursor: pointer; font-size: 12.5px;
               border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.05); color: #e8e8ec; }
   .more-btn:hover:not(:disabled) { background: rgba(255,255,255,0.1); }
