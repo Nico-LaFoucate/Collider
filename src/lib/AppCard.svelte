@@ -9,6 +9,7 @@
   import { upd, outcomeFor } from "$lib/updates.svelte.js";
   import { cardView, pickRow } from "$lib/updates-logic.js";
   import { removableRow, removeVersion } from "$lib/app-remove.js";
+  import { placeMenu } from "$lib/menu-place.js";
 
   // app = { id, name, accent, export, installed }; info = shared prefix info.
   // neutronBusy: a Neutron update is running (Adobe updates wait for it).
@@ -130,7 +131,7 @@
   }
 
   // Clicking while Running toggles the force-quit menu (Running is a status).
-  function onButtonClick() { if (running) menuOpen = !menuOpen; else onLaunch(); }
+  function onButtonClick() { if (running) toggleMenu(primaryEl); else onLaunch(); }
 
   function openLogWindow() {
     menuOpen = false;
@@ -160,16 +161,46 @@
   function onContextMenu(e) {
     if (e.target?.closest?.(".sel, input, textarea, code")) return;
     e.preventDefault();
-    if (!menuBlocked) menuOpen = true;
+    if (menuBlocked) return;
+    menuAnchor = { kind: "point", x: e.clientX, y: e.clientY };
+    menuOpen = true;
   }
-  // A click (or right-click) anywhere else closes it.
-  let menuEl = $state(null), moreEl = $state(null), primaryEl = $state(null);
+  // Where it opens (menu-place.js): below the button it came from, or at the pointer for a right-click; inside the
+  // window and clear of the card's title row, so the app's name and icon stay visible. It is measured hidden first.
+  let menuAnchor = $state(null);     // { kind: "button", el } | { kind: "point", x, y }
+  let menuPos = $state(null);        // { left, top } in window coordinates
+  function toggleMenu(el) {
+    if (menuOpen) { menuOpen = false; return; }
+    menuAnchor = { kind: "button", el };
+    menuOpen = true;
+  }
+  $effect(() => {
+    if (!menuOpen || !menuEl || !menuAnchor) { menuPos = null; return; }
+    const m = menuEl.getBoundingClientRect();
+    const a = menuAnchor.kind === "button"
+      ? { kind: "button", rect: menuAnchor.el.getBoundingClientRect() } : menuAnchor;
+    menuPos = placeMenu({ anchor: a, menu: { width: m.width, height: m.height },
+                          view: { width: window.innerWidth, height: window.innerHeight },
+                          avoid: headEl?.getBoundingClientRect() ?? null });
+  });
+  // A click (or right-click) anywhere else closes it; so do scrolling and resizing, which would leave it behind.
+  let menuEl = $state(null), moreEl = $state(null), primaryEl = $state(null), headEl = $state(null);
   function onWindowPointerDown(e) {
     if (!menuOpen) return;
     if ([menuEl, moreEl, primaryEl].some((el) => el?.contains(e.target))) return;
     menuOpen = false;
   }
   function onWindowKeydown(e) { if (menuOpen && e.key === "Escape") menuOpen = false; }
+  $effect(() => {
+    if (!menuOpen) return;
+    const close = (e) => { if (!menuEl?.contains(e.target)) menuOpen = false; };
+    const closeAll = () => (menuOpen = false);
+    document.addEventListener("scroll", close, true);
+    window.addEventListener("resize", closeAll);
+    return () => { document.removeEventListener("scroll", close, true); window.removeEventListener("resize", closeAll); };
+  });
+
+  const menuStyle = $derived(menuPos ? `left: ${menuPos.left}px; top: ${menuPos.top}px;` : "visibility: hidden;");
 
   onDestroy(stopPolling);
 </script>
@@ -177,7 +208,7 @@
 <svelte:window onpointerdown={onWindowPointerDown} onkeydown={onWindowKeydown} />
 
 <article class="card" style="--acrgb: {acrgb}; --ac: {app.accent};" oncontextmenu={onContextMenu}>
-  <div class="card-head">
+  <div class="card-head" bind:this={headEl}>
     {#if app.icon}
       <img class="badge-img" src={app.icon} alt={app.name} />
     {:else}
@@ -252,14 +283,14 @@
         {#if busy}<span class="progress" style="width: {progress * 100}%"></span>{/if}
       </button>
       {#if running && menuOpen}
-        <div class="menu" bind:this={menuEl}>
+        <div class="menu" bind:this={menuEl} style={menuStyle}>
           {#if logOpen && logHidden}
             <button class="menu-item" onclick={() => { menuOpen = false; logHidden = false; }}>{$tr("Show log")}</button>
           {/if}
           <button class="menu-item danger" onclick={onForceQuit}>{$tr("Force quit {name}", { name: app.name })}</button>
         </div>
       {:else if !running && menuOpen}
-        <div class="menu" bind:this={menuEl}>
+        <div class="menu" bind:this={menuEl} style={menuStyle}>
           <button class="menu-item" onclick={openLogWindow}>{$tr("Launch with log…")}</button>
           {#if removeRow}
             <button class="menu-item danger" onclick={openRemove}>{$tr("Remove…")}</button>
@@ -269,7 +300,7 @@
     </div>
     {#if !running}
       <button class="more-btn" title={$tr("More options")} aria-label={$tr("More options")} bind:this={moreEl}
-              disabled={menuBlocked} onclick={() => (menuOpen = !menuOpen)}>▾</button>
+              disabled={menuBlocked} onclick={() => toggleMenu(moreEl)}>▾</button>
     {/if}
     {#if uv.button}
       <button class="update-btn" disabled={uv.button.disabled}
@@ -336,7 +367,8 @@
   .primary.failed { background: rgba(239,159,39,0.85); }
   .run-dot { width: 7px; height: 7px; border-radius: 50%; background: #3ce08c; animation: pulse 1.6s infinite; z-index: 1; }
 
-  .menu { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); background: #1a1a20; border: 1px solid rgba(255,255,255,0.1); border-radius: 9px; padding: 4px; z-index: 10; box-shadow: 0 8px 24px -8px rgba(0,0,0,0.7); }
+  /* Placed in window coordinates by menu-place.js (left/top set inline); hidden until measured. */
+  .menu { position: fixed; left: 0; top: 0; min-width: 170px; width: max-content; max-width: calc(100vw - 16px); box-sizing: border-box; background: #1a1a20; border: 1px solid rgba(255,255,255,0.1); border-radius: 9px; padding: 4px; z-index: 10; box-shadow: 0 8px 24px -8px rgba(0,0,0,0.7); }
   .menu-item { width: 100%; padding: 8px 10px; border-radius: 6px; border: none; background: transparent; color: #e8e8ec; font-size: 12px; text-align: left; cursor: pointer; }
   .menu-item:hover { background: rgba(255,255,255,0.06); }
   .menu-item.danger { color: #ff9b9b; }
