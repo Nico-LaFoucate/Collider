@@ -84,6 +84,10 @@ pub struct Settings {
     /// rest of Collider's settings instead of the webview's localStorage.
     #[serde(default)]
     pub language: Option<String>,
+
+    /// How the Apps page shows the apps: "tiles" (cards, the default) or "list" (one row each).
+    #[serde(default = "default_apps_view")]
+    pub apps_view: String,
 }
 
 /// One registered prefix. `name` is the user's label — the path alone is a poor identifier
@@ -97,6 +101,7 @@ pub struct PrefixEntry {
 fn default_theme() -> String { "dark".into() }
 fn default_button_icon_set() -> String { "none".into() }
 fn default_true() -> bool { true }
+fn default_apps_view() -> String { "tiles".into() }
 
 impl Default for Settings {
     fn default() -> Self {
@@ -111,6 +116,7 @@ impl Default for Settings {
             adobe_update_check: true,
             adobe_update_snapshot: true,
             language: None,
+            apps_view: default_apps_view(),
         }
     }
 }
@@ -252,6 +258,10 @@ fn sanitize(s: &mut Settings, fell_back: &mut Vec<String>) {
     if set != "custom" && !crate::core::caption_icons::SET_IDS.contains(&set) {
         fell_back.push(format!("\"button_icon_set\" value {:?}", s.button_icon_set));
         s.button_icon_set = d.button_icon_set;
+    }
+    if !matches!(s.apps_view.as_str(), "tiles" | "list") {
+        fell_back.push(format!("\"apps_view\" value {:?}", s.apps_view));
+        s.apps_view = d.apps_view;
     }
 }
 
@@ -807,5 +817,20 @@ mod tests {
         assert_eq!(back.prefixes.len(), 2);
         assert_eq!(back.theme, "dark");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn apps_view_defaults_to_tiles_and_keeps_only_a_known_view() {
+        assert_eq!(Settings::default().apps_view, "tiles");
+        let list = merge_patch(&Settings::default(), &serde_json::json!({ "apps_view": "list" })).unwrap();
+        assert_eq!(list.apps_view, "list");
+        // A config from before the setting existed.
+        let mut old = serde_json::to_value(Settings::default()).unwrap();
+        old.as_object_mut().unwrap().remove("apps_view");
+        assert_eq!(serde_json::from_value::<Settings>(old).unwrap().apps_view, "tiles");
+        let (mut odd, mut fell_back) = (Settings { apps_view: "grid".into(), ..Settings::default() }, Vec::new());
+        sanitize(&mut odd, &mut fell_back);
+        assert_eq!(odd.apps_view, "tiles");
+        assert_eq!(fell_back.len(), 1);
     }
 }

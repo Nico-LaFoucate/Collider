@@ -337,7 +337,8 @@ export function cardView({ row, id, name, pstate, job, outcome, appRunning = fal
   const nm = row?.new_major;
   if (u) {
     view.pills.push(u.verified === true
-      ? { text: t("Update {a} → {b}", { a: installedLabel(row), b: targetLabel(u) }), cls: "warn" }
+      ? { text: t("Update {a} → {b}", { a: installedLabel(row), b: targetLabel(u) }), cls: "warn",
+          short: `${installedLabel(row)} → ${targetLabel(u)}` }   // the list view, where it stands beside Update
       : { text: t("{v} available · not yet tested", { v: targetLabel(u) }), cls: "",
           title: t("Not yet tested by Neutron. There may be issues we are currently unaware of. You can still update to it.") });
   }

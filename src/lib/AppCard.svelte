@@ -16,7 +16,8 @@
   // onupdate(action, row): the user clicked the update button; the page opens the dialog.
   // onexit(): the app was closed, so what is open in the prefix changed.
   // onremove(row, version): the user chose "Remove…"; the page opens the confirmation (RemoveDialog).
-  let { app, prefix, info = null, neutronBusy = false, onupdate = null, onexit = null, onremove = null } = $props();
+  // row: the list view, one slim row instead of a tile. Same component, so switching views keeps the launch state.
+  let { app, prefix, info = null, neutronBusy = false, row = false, onupdate = null, onexit = null, onremove = null } = $props();
 
   // Adobe-style 2-letter badge; fall back to the first two name letters.
   const BADGES = { premiere: "Pr", photoshop: "Ps", lightroom: "Lr", lightroomcc: "Lr",
@@ -207,7 +208,7 @@
 
 <svelte:window onpointerdown={onWindowPointerDown} onkeydown={onWindowKeydown} />
 
-<article class="card" style="--acrgb: {acrgb}; --ac: {app.accent};" oncontextmenu={onContextMenu}>
+<article class="card" class:row style="--acrgb: {acrgb}; --ac: {app.accent};" oncontextmenu={onContextMenu}>
   <div class="card-head" bind:this={headEl}>
     {#if app.icon}
       <img class="badge-img" src={app.icon} alt={app.name} />
@@ -225,26 +226,26 @@
     {#if info}
       <!-- `valid` only says the prefix exists (drive_c and a user folder); health is doctor's,
            in the sidebar. -->
-      <span class="pill {info.valid ? 'ok' : 'bad'}">{info.valid ? $tr("Prefix valid") : $tr("Invalid prefix")}</span>
+      <span class="pill {info.valid ? 'ok quiet' : 'bad'}">{info.valid ? $tr("Prefix valid") : $tr("Invalid prefix")}</span>
       <!-- The display-fix state comes from Premiere's own preferences file, so it means nothing
            on any other card. Not applied yet is normal before Premiere's first launch: the fix
            is applied before every launch, so this is not a warning. Premiere 2026 has no fix to
            apply (it runs on Adobe's own DirectX display): the CLI sends display_fix_needed false
            and there is no pill. -->
       {#if app.id === "premiere" && info.display_fix_needed !== false}
-        <span class="pill {info.display_fix_applied ? 'ok' : ''}"
+        <span class="pill quiet {info.display_fix_applied ? 'ok' : ''}"
               title={$tr('Applied automatically before Premiere launches')}>{info.display_fix_applied ? $tr("Display fix") : $tr("Display fix pending")}</span>
       {/if}
     {:else}
-      <span class="pill">{$tr('Not checked')}</span>
+      <span class="pill quiet">{$tr('Not checked')}</span>
     {/if}
     {#each uv.pills as p}
-      <span class="pill {p.cls}" title={p.title ?? ""}>{p.text}</span>
+      <span class="pill {p.cls}" title={p.title ?? ""}>{row ? p.short ?? p.text : p.text}</span>
     {/each}
     {#if running}
       {#if step.detail?.display}
         {#if step.detail.display === "wayland"}
-          <span class="pill ok">Wayland</span>
+          <span class="pill ok quiet">Wayland</span>
         {:else if step.detail.display === "x11"}
           <span class="pill warn">X11</span>
         {/if}
@@ -298,7 +299,9 @@
         </div>
       {/if}
     </div>
-    {#if !running}
+    {#if row || !running}
+      <!-- In the list it is always there, so Launch keeps its size and place when it turns into Running, in line with the
+           other rows; it then opens the Running menu. On a tile Running takes the whole width, as before. -->
       <button class="more-btn" title={$tr("More options")} aria-label={$tr("More options")} bind:this={moreEl}
               disabled={menuBlocked} onclick={() => toggleMenu(moreEl)}>▾</button>
     {/if}
@@ -399,6 +402,32 @@
               border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.05); color: #e8e8ec; }
   .more-btn:hover:not(:disabled) { background: rgba(255,255,255,0.1); }
   .more-btn:disabled { opacity: 0.5; cursor: default; }
+
+  /* The list view (`row`): icon, name, version, update, Launch and ▾ on one line; anything longer (progress, notes, errors)
+     goes on its own line below. Launch has a fixed width and ▾ is always there, so the buttons line up in every row and
+     stay put when an app starts. Pills that only say all is well (.quiet) are left out. */
+  .card.row { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(0, auto) auto; column-gap: 12px; align-items: center;
+              padding: 8px 10px 8px 12px; border: none; border-radius: 0; background: none; }
+  .card.row:hover { background: rgba(var(--acrgb),0.07); }
+  .card.row + :global(.card.row) { border-top: 1px solid rgba(255,255,255,0.05); }
+  .card.row > * { grid-column: 1 / -1; }
+  .card.row > .card-head { grid-row: 1; grid-column: 1; margin: 0; gap: 12px; min-width: 0; }
+  .card.row > .pills { grid-row: 1; grid-column: 2; margin: 0; justify-content: flex-end; }
+  .card.row > .actions { grid-row: 1; grid-column: 3; }
+  .card.row .pill.quiet { display: none; }
+  .card.row .badge-img, .card.row .badge { width: 30px; height: 30px; border-radius: 7px; }
+  .card.row .badge { font-size: 12px; }
+  .card.row .head-text { display: flex; align-items: baseline; gap: 10px; }
+  .card.row .app-name { font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card.row .app-ver { flex-shrink: 1000; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }   /* the name keeps its room longest */
+  /* width, not flex-basis: WebKit sizes the column from the label otherwise, so it was too narrow and moved with the label. */
+  .card.row .launch-wrap { flex: none; width: 96px; }
+  .card.row .more-btn { flex: none; }
+  .card.row .primary { padding: 7px 0; font-size: 12px; border-radius: 8px; }
+  .card.row .more-btn { width: 30px; padding: 6px 0; font-size: 12px; border-radius: 8px; }
+  .card.row .update-btn { order: -1; padding: 6px 11px; font-size: 12px; border-radius: 8px; }
+  .card.row > .upd, .card.row > .card-note, .card.row > .card-err { margin: 6px 0 2px; }
+  .card.row > .card-log { margin: 0 0 2px; }
 
   @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
 </style>

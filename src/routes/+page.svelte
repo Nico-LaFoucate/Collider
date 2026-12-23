@@ -8,6 +8,8 @@
            selectPrefix, provisionPrefix, fontsCheck, fontsRepair, programsInstall, programsDotnet, chooseFolder,
            programsPrefixTarget, createProgramsPrefix, openPrefixTool, trashPrefix } from "$lib/api.js";
   import AppCard from "$lib/AppCard.svelte";
+  import PrefixSwitcher from "$lib/PrefixSwitcher.svelte";
+  import { shortPath } from "$lib/prefix-path.js";
   import { versionChoice, untestedOnlyChoice, UNTESTED_HELP } from "$lib/install-choice.js";
   import UpdateDialog from "$lib/UpdateDialog.svelte";
   import RemoveDialog from "$lib/RemoveDialog.svelte";
@@ -153,6 +155,8 @@
   let dotnetJob = $state({ running: false, msg: null, err: null });
   let dotnetNeeded = $derived(dotnet48 ? [] : programs.filter((p) => p.needs_dotnet === "4.8").map((p) => p.name));
   let refreshing = $state(false); // header Refresh button state
+  let listedPrefix = $state(null);    // the prefix `apps`/`programs` were read from (refresh())
+  const listed = $derived(listedPrefix !== null && listedPrefix === prefix);
 
   // --- view switching + Preferences (settings) ---
   let view = $state("apps");                    // "apps" | "plugins" | "prefixes" | "mudhut" | "preferences" | "support"
@@ -319,7 +323,7 @@
   let settingsDir = $state(null);
   let settings = $state({ scale_mode: "auto", scale_value: 1.5,
                           theme: "dark", custom_colors: null, button_icon_set: "none",
-                          language: null });
+                          language: null, apps_view: "tiles" });
   let iconSets = $state([]);                                  // [{ id, label }] from the backend
   let detectedScale = $state(null);                           // `neutron display`: { scale, dpi, windows_step, warning, ... }
   // The Windows scale steps (DECISIONS C21): Adobe's UI is laid out for these, and anything in
@@ -773,15 +777,21 @@
     if (dir) await adoptPrefix(dir);
   }
 
-  // Switch the whole app over to `path`.
+  // Switch the whole app over to `path` (the Prefixes tab, or the prefix menu on the Apps page).
   async function useprefix(path) {
     try {
       await selectPrefix(path);
+      if (path !== prefix) {
+        // What the page says about the last prefix must not stand under the new one's name.
+        info = null; health = null;
+        if (!progInstall.running) progInstall = { running: false, name: null, msg: null, err: null };
+        if (!dotnetJob.running) dotnetJob = { running: false, msg: null, err: null };
+      }
       prefix = path;
       prefixValid = true;
       await loadPrefixes();
       await refresh();
-    } catch (e) { prefixMsg = String(e); }
+    } catch (e) { prefixMsg = String(e); if (view === "apps") error = String(e); }
   }
 
   // Forget a prefix. Registry entry only — never the 100 GB of Adobe installs on disk.
@@ -853,6 +863,14 @@
     } catch (e) { error = String(e); }
   }
 
+  // The Apps page's view: tiles (the default) or a list. Kept in Collider's settings.
+  const listView = $derived(settings.apps_view === "list");
+  function setAppsView(v) {
+    if (settings.apps_view === v) return;
+    settings.apps_view = v;
+    saveSettings();
+  }
+
   // Language comes from Collider's settings (config.json → language). null/empty follows the
   // desktop's language; an explicit value is the user's choice from Preferences → Language.
   function applyLanguageSetting() {
@@ -900,30 +918,43 @@
     }
   }
 
+  // `apps`, `programs` and `dotnet48` belong to ONE prefix, `listedPrefix`; the page shows them only while that is the
+  // prefix in use. A card adopts the running app it is given, so the last prefix's list under the new one would show
+  // an app Running that is not open there.
+  let refreshSeq = 0;
   async function refresh() {
+    const seq = ++refreshSeq, p = prefix;
+    const stale = () => seq !== refreshSeq || p !== prefix;   // switched, or refreshed again, meanwhile: drop the answer
     error = null;
     refreshing = true;
     try {
-      info = await prefixInfo(prefix);
+      const pinfo = await prefixInfo(p);
+      if (stale()) return;
+      info = pinfo;
       // Health is ADVISORY — never let it block the library. A build tester's Apps view rendered
       // completely empty because doctor threw here and listApps below never ran (2026-08-08).
       // Whatever is wrong with a prefix, the user should still see and be able to launch the apps
       // that are installed in it.
-      try { health = await doctor(prefix); } catch (e) { health = null; }
-      const cat = await listApps(prefix);          // the app catalog + install status
+      // It runs beside the list, so the apps do not wait for it.
+      const checks = doctor(p).catch(() => null).then((h) => { if (!stale()) health = h; });
+      const cat = await listApps(p);               // the app catalog + install status
+      if (stale()) return;
       apps = (cat?.apps ?? []).filter((a) => a.installed);
       programs = cat?.programs ?? [];
       dotnet48 = cat?.dotnet48 ?? false;
+      listedPrefix = p;
       // Re-read what Mud Hut says about this prefix too (locally, Adobe is not contacted): which
       // apps are open decides whether Update is offered, and an app closed outside Collider
       // would otherwise keep "Close … first" until the next scheduled check.
-      check([prefix], { offline: true, partial: true, skipIfBusy: true });
+      check([p], { offline: true, partial: true, skipIfBusy: true });
+      await checks;
     } catch (e) {
+      if (stale()) return;
       error = String(e);
       info = null;
       health = null;
     } finally {
-      refreshing = false;
+      if (seq === refreshSeq) refreshing = false;
     }
   }
 
@@ -998,7 +1029,7 @@
           {/each}
         </div>
       {:else}
-        <div class="sys-empty">{$tr('Not checked — hit Refresh')}</div>
+        <div class="sys-empty">{refreshing ? $tr('checking…') : $tr('Not checked — hit Refresh')}</div>
       {/if}
       <button class="sys-btn" onclick={() => (reportOpen = true)}
               title={$tr('Everything a bug report needs, with your personal details replaced')}>{$tr('Copy details')}</button>
@@ -1011,10 +1042,11 @@
     <header>
       <div>
         <div class="title">{$tr('All apps')}</div>
-        <div class="subtitle">
+        <div class="subtitle apps-sub">
           {#if prefixValid}
-            {prefixes.find((p) => p.selected)?.name ?? $tr("Neutron prefix")} · {prefix}
-            {#if info}· {info.valid ? $tr("valid") : $tr("invalid")}{/if}
+            <PrefixSwitcher {prefixes} {prefix} onuse={useprefix} onmanage={openPrefixes} />
+            <span class="subtitle-path" title={prefix}>{shortPath(prefix)}</span>
+            {#if info}<span class="subtitle-state">· {info.valid ? $tr("valid") : $tr("invalid")}</span>{/if}
           {:else}
             {$tr("No prefix selected")}
           {/if}
@@ -1026,6 +1058,14 @@
                   title={neutronBusy ? $tr("Wait for the Neutron update to finish.") : $tr("Update every app that has a tested update")}
                   onclick={() => openUpdate(prefix, "all")}>{$tr("Update all ({n})", { n: allPlan.include.length })}</button>
         {/if}
+        <div class="view-switch" role="group" aria-label={$tr('View')}>
+          <button title={$tr('Tiles')} aria-label={$tr('Tiles')} aria-pressed={!listView} onclick={() => setAppsView("tiles")}>
+            <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><rect x="1" y="1" width="5" height="5" rx="1" /><rect x="8" y="1" width="5" height="5" rx="1" /><rect x="1" y="8" width="5" height="5" rx="1" /><rect x="8" y="8" width="5" height="5" rx="1" /></svg>
+          </button>
+          <button title={$tr('List')} aria-label={$tr('List')} aria-pressed={listView} onclick={() => setAppsView("list")}>
+            <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><rect x="1" y="2" width="12" height="2" rx="1" /><rect x="1" y="6" width="12" height="2" rx="1" /><rect x="1" y="10" width="12" height="2" rx="1" /></svg>
+          </button>
+        </div>
         <button class="ghost" onclick={refresh} disabled={refreshing}>{$tr('↻ Refresh')}</button>
       </div>
     </header>
@@ -1123,20 +1163,23 @@
         {/if}
       </section>
     {:else}
-    {#if info?.kind === "programs" && apps.length === 0}
+    {#if info?.kind === "programs" && listed && apps.length === 0}
       <!-- A prefix with no Adobe app (`neutron prefix create` made it, or its apps were removed): the CLI's prefix
            info says kind "programs". No empty Adobe grid above the Programs; Mud Hut can still add Adobe apps. -->
       {@const noAdobe = splitPlaceholder($tr('No Adobe apps in this prefix. Install other Windows programs below, or add Adobe apps with {mudhut}.'), 'mudhut')}
       <div class="programs-note no-adobe">{noAdobe[0]}<button class="linkish" onclick={openMudHut}>Mud Hut</button>{noAdobe[1]}</div>
     {:else}
-    <section class="grid">
-      <!-- One widget per installed app, tinted to its brand color. -->
-      {#each apps as app (app.id)}
-        <AppCard {app} {prefix} {info} {neutronBusy}
+    <section class="grid" class:list={listView} class:empty={!listed || apps.length === 0}>
+      <!-- One widget per installed app, tinted to its brand color: a tile, or a row in the list view. Keyed by prefix
+           too, so a card and its launch state never carry over to the same app in another prefix. -->
+      {#each listed ? apps : [] as app (`${prefix}|${app.id}`)}
+        <AppCard {app} {prefix} {info} {neutronBusy} row={listView}
                  onupdate={(action, row) => openUpdate(prefix, action, row)} onexit={onAppExit}
                  onremove={(row, version) => (rmReq = { prefix, app: { id: app.id, name: row.name ?? app.name }, row, version })} />
       {/each}
-      {#if apps.length === 0}
+      {#if !listed}
+        {#if refreshing}<div class="empty-apps">{$tr('Loading apps…')}</div>{/if}
+      {:else if apps.length === 0}
         <div class="empty-apps">{$tr('No apps detected in this prefix — hit ↻ Refresh.')}</div>
       {/if}
     </section>
@@ -1163,7 +1206,7 @@
       {:else if dotnetJob.msg}
         <div class="programs-note ok">{dotnetJob.msg}</div>
       {/if}
-      {#if dotnetNeeded.length && !dotnetJob.running}
+      {#if listed && dotnetNeeded.length && !dotnetJob.running}
         {@const dotnetNames = dotnetNeeded.length > 3
           ? $tr('{names} and {n} more', { names: joinComma(dotnetNeeded.slice(0, 2), $locale), n: dotnetNeeded.length - 2 })
           : joinNames(dotnetNeeded, $tr)}
@@ -1175,13 +1218,13 @@
           <button class="ghost" onclick={addDotnet}>{$tr('Add .NET Framework 4.8')}</button>
         </div>
       {/if}
-      {#if programs.length}
-        <div class="grid">
-          {#each programs as app (app.id)}
-            <AppCard {app} {prefix} {info} {neutronBusy} onexit={onAppExit} />
+      {#if listed && programs.length}
+        <div class="grid" class:list={listView}>
+          {#each programs as app (`${prefix}|${app.id}`)}
+            <AppCard {app} {prefix} {info} {neutronBusy} row={listView} onexit={onAppExit} />
           {/each}
         </div>
-      {:else if !progInstall.running}
+      {:else if listed && !progInstall.running}
         <div class="programs-empty">{$tr('No other programs in this prefix yet.')}</div>
       {/if}
     </section>
@@ -1984,6 +2027,15 @@
   main { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
   header { flex-shrink: 0; padding: 16px 22px; border-bottom: 1px solid rgba(255,255,255,0.06); display: flex; align-items: center; justify-content: space-between; }
   .scroll { flex: 1; overflow-y: auto; min-height: 0; }
+  header > div:first-child { min-width: 0; }
+  .apps-sub { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .subtitle-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .subtitle-state { flex-shrink: 0; }
+  .view-switch { display: flex; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; overflow: hidden; background: rgba(255,255,255,0.04); }
+  .view-switch button { width: 32px; padding: 0; border: none; background: transparent; color: rgba(255,255,255,0.45); display: flex; align-items: center; justify-content: center; cursor: pointer; }
+  .view-switch button:hover { color: rgba(255,255,255,0.8); }
+  .view-switch button[aria-pressed="true"] { background: rgba(154,92,245,0.22); color: #fff; }
+  .view-switch svg { fill: currentColor; }
   .title { font-size: 16px; font-weight: 600; }
   .subtitle { font-size: 11.5px; color: rgba(255,255,255,0.4); margin-top: 2px; }
 
@@ -2006,6 +2058,11 @@
                 font-size: 11.5px; color: #e8e8ec; word-break: break-all; user-select: text; }
 
   .grid { padding: 22px; display: grid; grid-template-columns: repeat(auto-fill, 250px); gap: 14px; justify-content: start; }
+  /* The list view: the same cards as rows (AppCard's `row`), in one box. */
+  .grid.list { display: block; margin: 16px 22px 22px; padding: 0; border-radius: 12px; overflow: hidden;
+               border: 1px solid rgba(255,255,255,0.07); background: rgba(255,255,255,0.02); }
+  .programs .grid.list { margin: 14px 0 0; padding: 0; }
+  .grid.list.empty { border: none; background: none; }
   .empty-apps { padding: 22px; color: rgba(255,255,255,0.4); font-size: 12.5px; }
   /* Programs: their own section beneath the Adobe apps. */
   .programs-note.no-adobe { margin: 22px 22px 16px; }
@@ -2181,7 +2238,7 @@
   .found-path { font-size: 10.5px; color: rgba(255,255,255,0.42); }
 
   /* --- Adobe app updates ------------------------------------------------------------- */
-  .head-actions { display: flex; gap: 8px; align-items: center; }
+  .head-actions { display: flex; flex-shrink: 0; gap: 8px; align-items: stretch; margin-left: 16px; }
   .ghost.upd-all { border-color: rgba(239,159,39,0.35); color: #f2c374; background: rgba(239,159,39,0.08); }
   .ghost:disabled { opacity: 0.45; cursor: default; }
   .nav-count { display: inline-block; min-width: 16px; margin-left: 6px; padding: 0 5px; border-radius: 9px;
