@@ -278,6 +278,13 @@ pub async fn plugins_install(prefix: String, files: Vec<String>, app: Option<Str
     off_main(move || crate::neutron::plugins_install(&prefix, &files, app.as_deref()).map_err(estr)).await
 }
 
+/// Plugins tab: remove one plugin (to the trash) or a vendor's program (its own uninstaller), or with `dry_run` only
+/// say what would happen; the engine's answer comes back verbatim, a refusal too.
+#[tauri::command]
+pub async fn plugins_remove(prefix: String, id: String, dry_run: bool) -> Result<Value, String> {
+    off_main(move || crate::neutron::plugins_remove(&prefix, &id, dry_run).map_err(estr)).await
+}
+
 /// All apps tab: install a Windows program into the prefix; waits for its installer to finish.
 #[tauri::command]
 pub async fn programs_install(prefix: String, file: String) -> Result<Value, String> {

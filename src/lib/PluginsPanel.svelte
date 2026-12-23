@@ -7,8 +7,10 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { pluginsList, pluginsFolders, pluginsInstall, openPrefixFolder, chooseFolder } from "$lib/api.js";
+  import { itemFor, appSections } from "$lib/plugin-remove.js";
+  import PluginRemoveDialog from "$lib/PluginRemoveDialog.svelte";
 
-  let { prefix } = $props();
+  let { prefix, prefixName = prefix } = $props();
 
   const APP_NAMES = { aftereffects: "After Effects", photoshop: "Photoshop", illustrator: "Illustrator" };
   // What the file picker offers (the engine also takes a folder of .aex/.prm/.8bf/.aip files).
@@ -38,6 +40,7 @@
   let pendingScripts = $state(null); // scripts waiting for "which app is this for?"
   let scriptApp = $state(null);
   let dropping = $state(false);
+  let removing = $state(null);       // the item whose Remove dialog is open
 
   let scriptApps = $derived(inv ? Object.keys(inv.apps ?? {}).filter((a) => APP_NAMES[a]) : []);
   // The folders most plugins go into first, in FOLDER_LABELS' order; any the engine adds later at the end.
@@ -131,6 +134,14 @@
   });
 </script>
 
+<!-- Remove on a row, when the CLI says it can remove that one (an older CLI says so of none). -->
+{#snippet remove(item)}
+  {#if item}
+    <button class="pp-ghost small danger" disabled={busy} aria-label={`${$tr('Remove')}: ${item.name}`}
+            onclick={() => (removing = item)}>{$tr('Remove')}</button>
+  {/if}
+{/snippet}
+
 <div class="pp" class:dropping>
   <section class="add">
     <div class="add-title">{$tr('Add plugins')}</div>
@@ -194,8 +205,8 @@
   {:else if inv}
     <section class="group">
       <div class="g-title">{$tr('Extension panels')}</div>
-      {#each inv.extensions as e (e.id)}
-        <div class="item"><span class="i-name">{e.name}</span><span class="i-meta">{e.version ?? ""}</span></div>
+      {#each inv.extensions as e (e.path)}
+        <div class="item"><span class="i-name">{e.name}</span><span class="i-meta">{e.version ?? ""}</span>{@render remove(itemFor(inv, { path: e.path }))}</div>
       {:else}
         <div class="i-none">{$tr('None installed.')}</div>
       {/each}
@@ -203,7 +214,7 @@
     <section class="group">
       <div class="g-title">{$tr('UXP plugins')}</div>
       {#each inv.uxp ?? [] as e (e.path)}
-        <div class="item"><span class="i-name">{e.name}</span><span class="i-meta">{e.version ?? ""}</span></div>
+        <div class="item"><span class="i-name">{e.name}</span><span class="i-meta">{e.version ?? ""}</span>{@render remove(itemFor(inv, { path: e.path }))}</div>
       {:else}
         <div class="i-none">{$tr('None installed.')}</div>
       {/each}
@@ -211,7 +222,7 @@
     <section class="group">
       <div class="g-title">{$tr('After Effects, Premiere Pro and Media Encoder plugins')}</div>
       {#each inv.shared as n}
-        <div class="item"><span class="i-name">{n}</span></div>
+        <div class="item"><span class="i-name">{n}</span>{@render remove(itemFor(inv, { id: `shared:${n}` }))}</div>
       {:else}
         <div class="i-none">{$tr('None installed.')}</div>
       {/each}
@@ -219,13 +230,23 @@
     {#if inv.vst3?.length}
       <section class="group">
         <div class="g-title">{$tr('VST3 audio plugins')}</div>
-        {#each inv.vst3 as n}<div class="item"><span class="i-name">{n}</span></div>{/each}
+        {#each inv.vst3 as n}
+          <div class="item"><span class="i-name">{n}</span>{@render remove(itemFor(inv, { id: `vst3:${n}` }))}</div>
+        {/each}
       </section>
     {/if}
+    {#each appSections(inv) as [key, own] (key)}
+      <section class="group">
+        <div class="g-title">{$tr(FOLDER_LABELS[key] ?? key)}</div>
+        {#each own as i (i.id)}
+          <div class="item"><span class="i-name">{i.name}</span>{@render remove(i)}</div>
+        {/each}
+      </section>
+    {/each}
     <section class="group">
       <div class="g-title">{$tr('Other programs in this prefix')}</div>
       {#each inv.programs as p (p.name)}
-        <div class="item"><span class="i-name">{p.name}</span><span class="i-meta">{[p.publisher, p.version].filter(Boolean).join(" · ")}</span></div>
+        <div class="item"><span class="i-name">{p.name}</span><span class="i-meta">{[p.publisher, p.version].filter(Boolean).join(" · ")}</span>{@render remove(itemFor(inv, { program: p.name }))}</div>
       {:else}
         <div class="i-none">{$tr('None.')}</div>
       {/each}
@@ -242,6 +263,10 @@
     </section>
   {/if}
 </div>
+
+{#if removing}
+  <PluginRemoveDialog item={removing} {prefix} {prefixName} onremoved={load} onclose={() => (removing = null)} />
+{/if}
 
 <style>
   .pp { padding: 14px 22px 24px; display: flex; flex-direction: column; gap: 14px; min-height: 100%;
@@ -264,6 +289,8 @@
   .pp-ghost { padding: 8px 14px; border-radius: 9px; border: 1px solid rgba(255,255,255,0.16);
               background: rgba(255,255,255,0.05); color: #e8e8ec; font-size: 12.5px; cursor: pointer; }
   .pp-ghost.small { padding: 4px 10px; font-size: 11.5px; border-radius: 7px; }
+  .pp-ghost.danger { color: rgba(255,255,255,0.6); }
+  .pp-ghost.danger:hover:not(:disabled) { color: #ff6b6b; border-color: rgba(255,107,107,0.4); }
   .pp-primary:disabled, .pp-ghost:disabled { opacity: 0.45; cursor: default; }
   .pp-link { align-self: flex-start; background: none; border: none; padding: 0; color: rgba(255,255,255,0.45);
              font-size: 11.5px; cursor: pointer; text-decoration: underline; }
@@ -278,7 +305,7 @@
   .item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 5px 0;
           border-top: 1px solid rgba(255,255,255,0.05); font-size: 12.5px; }
   .item:first-of-type { border-top: none; }
-  .i-name { color: #e8e8ec; }
+  .i-name { color: #e8e8ec; flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .i-meta { color: rgba(255,255,255,0.45); font-size: 11.5px; }
   .i-none { font-size: 12px; color: rgba(255,255,255,0.4); }
   .dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; align-self: center; }

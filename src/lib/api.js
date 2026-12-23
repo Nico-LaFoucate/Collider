@@ -88,7 +88,8 @@ export async function doctor(prefix = null) {
   return await invoke("doctor", { prefix });
 }
 
-/** Plugins tab: `neutron plugins list` for a prefix -- {extensions, shared, vst3, programs, apps}. */
+/** Plugins tab: `neutron plugins list` for a prefix -- {extensions, uxp, shared, vst3, programs, apps}, and
+ *  `items` (each one with the id pluginsRemove takes) from a CLI that can remove them. */
 export async function pluginsList(prefix) {
   return await invoke("plugins_list", { prefix });
 }
@@ -102,6 +103,13 @@ export async function pluginsFolders(prefix) {
  *  `app` names the app a script (.jsx/.jsxbin) is for. Waits for a vendor installer to finish. */
 export async function pluginsInstall(prefix, files, app = null) {
   return await invoke("plugins_install", { prefix, files, app });
+}
+
+/** Remove one plugin or vendor's program (`neutron plugins remove`): `id` from the `items` of pluginsList. Resolves
+ *  to the CLI's answer, a refusal too ({ok: false, reason, installed_by?, running?}). `dryRun`: the same checks, and
+ *  nothing changes ({ok, dry_run, action: "trash" | "uninstall", ...}). Waits for an uninstaller to finish. */
+export async function pluginsRemove(prefix, id, dryRun = false) {
+  return await invoke("plugins_remove", { prefix, id, dryRun });
 }
 
 /** Show a folder inside a prefix in the file manager (created first if it does not exist yet). */

@@ -34,6 +34,7 @@ pub fn run() {
             commands::plugins_list,
             commands::plugins_folders,
             commands::plugins_install,
+            commands::plugins_remove,
             commands::programs_install,
             commands::programs_dotnet,
             commands::open_prefix_folder,

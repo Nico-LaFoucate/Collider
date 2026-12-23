@@ -1245,7 +1245,7 @@
     </header>
     <div class="scroll">
       {#if prefixValid}
-        {#key prefix}<PluginsPanel {prefix} />{/key}
+        {#key prefix}<PluginsPanel {prefix} prefixName={prefixName(prefix)} />{/key}
       {:else}
         <div class="banner">{$tr('Select a prefix on the Prefixes tab first.')}</div>
       {/if}
