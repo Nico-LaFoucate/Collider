@@ -553,7 +553,8 @@ mod tests {
   "selected_prefix": "/data/prefixes/programs",
   "adobe_update_check": false,
   "adobe_update_snapshot": false,
-  "language": "zh-CN"
+  "language": "zh-CN",
+  "apps_view": "list"
 }"#;
 
     fn full() -> serde_json::Value { serde_json::from_str(CONFIG_FULL).unwrap() }
