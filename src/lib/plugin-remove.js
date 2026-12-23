@@ -57,7 +57,7 @@ export function pluginRemoveModel({ item, prefixName, phase, dry, result }, t = 
   }
   if (phase === "removing") {
     m.title = t("Removing {name}…", { name });
-    m.lines.push(program ? t("Running its uninstaller. Finish it in its own window; this waits until it is done.")
+    m.lines.push(program ? t("Running its uninstaller. If it opens a window, follow it to the end; this waits until it is done.")
                          : t("Moving it to the trash…"));
     if (program) m.lines.push(t("Keep Collider open until it is done."));
     m.canCancel = false;
@@ -95,7 +95,7 @@ export function pluginRemoveModel({ item, prefixName, phase, dry, result }, t = 
   // The dry run came back: nothing has changed yet.
   m.canConfirm = true;
   if (program) {
-    m.lines.push(t("{name} is removed from “{prefix}” with its own uninstaller. Follow the uninstaller's window to the end.",
+    m.lines.push(t("{name} is removed from “{prefix}” with its own uninstaller. If the uninstaller opens a window, follow it to the end.",
                    { name, prefix: prefixName }));
     if (answer.also.length) m.lines.push(t("It also takes out {programs}.", { programs: joinAnd(answer.also, lang) }));
     m.confirm = t("Uninstall");

@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  ukey, upToSize, downloadDetail, joinNames, majorOf, updateAllPlan, cardView, prefixSummary, readyCount,
+  ukey, upToSize, downloadDetail, joinNames, majorOf, updateAllPlan, updateChoices, cardView, prefixSummary, readyCount,
   dialogModel, dialogAction, outcomeFromAppResult, outcomeFromTerminal, outcomeFromLastUpdate,
   outcomeFromInstall, outcomeNote, SPEECH_LABEL, SPEECH_HELP, pickRow, rowKey, ykey, outcomeFor, sameYear,
 } from "./updates-logic.js";
@@ -240,14 +240,54 @@ test("dialog: a Windows copy Mud Hut must register first says so", () => {
 });
 
 test("dialog: update all lists what it covers and what it leaves out", () => {
-  const plan = updateAllPlan([premiere(), aftereffects(), photoshopUnverified()]);
-  const m = dialogModel({ kind: "all", rows: plan.include, excluded: plan.exclude }, { prefixName: "Adobe 2026" });
-  assert.equal(m.title, "Update 2 apps in “Adobe 2026”?");
-  assert.deepEqual(m.items, ["Premiere Pro 26.3.0.12 → 26.5.2", "After Effects 26.3.0.5 → 26.5"]);
+  const apps = [photoshopUnverified(), premiere(), aftereffects(),
+                { ...premiere(), id: "blocked", name: "Blocked", update: { to: "2", verified: true, can_update: false, blocked_reason: "Update Neutron first." } }];
+  const req = { kind: "all", rows: updateChoices(apps), excluded: updateAllPlan(apps).exclude };
+  const m = dialogModel(req, { prefixName: "Adobe 2026" });
+  assert.equal(m.title, "Update apps in “Adobe 2026”?");
+  assert.deepEqual(m.picks, [{ key: "app:premiere", checked: true, untested: false, label: "Premiere Pro 26.3.0.12 → 26.5.2" },
+                             { key: "app:aftereffects", checked: true, untested: false, label: "After Effects 26.3.0.5 → 26.5" },
+                             { key: "app:photoshop", checked: false, untested: true, label: m.picks[2].label }]);
+  assert.match(m.picks[2].label, /^Photoshop .* → 27\.1$/);
   assert.equal(m.lines[0], "They update one after another, up to 2.6 GB to download in total.");
   assert.equal(m.lines[1], "You can keep using the apps in “Adobe 2026” while the updates download. They finish once every Adobe app there is closed.");
-  assert.equal(m.lines[3], "Not included: Photoshop 27.1, which is not yet tested by Neutron. You can update it on its own.");
-  assert.equal(m.confirm, "Update all");
+  assert.equal(m.lines[3], "Not included: Blocked. Update Neutron first.");
+  assert.equal(m.confirm, "Update 2 apps");
+  assert.equal(dialogAction(req).allowUnverified, false, "an untested build only after its box is checked");
+
+  const all = { "app:photoshop": true };
+  const w = dialogModel(req, { prefixName: "Adobe 2026", choices: all });
+  assert.equal(w.confirm, "Update all");
+  assert.deepEqual(dialogAction(req, all),
+                   { op: "update", apps: ["premiere", "aftereffects", "photoshop"], to: null, allowUnverified: true });
+});
+
+test("dialog: update all with some apps left out", () => {
+  const app = (id, name, related = [], more = {}) => ({ id, name, related, installed: { label: "1.0" },
+    update: { to: `2.0.${id}`, label: "2.0", verified: true, download_bytes: 1.5e9 }, ...more });
+  const req = { kind: "all", rows: [app("premiere", "Premiere Pro", ["aftereffects"]), app("aftereffects", "After Effects", ["premiere"]),
+                                    app("photoshop", "Photoshop")] };
+  const at = (choices) => dialogModel(req, { prefixName: "A", choices });
+  const hint = "Premiere Pro and After Effects can share projects through Dynamic Link, so it's best to update them together.";
+
+  const two = at({ "app:photoshop": false });
+  assert.deepEqual(two.picks.map((p) => p.checked), [true, true, false]);
+  assert.equal(two.lines[0], "They update one after another, up to 3 GB to download in total.", "only what is chosen counts");
+  assert.equal(two.confirm, "Update 2 apps");
+  assert.ok(!two.lines.includes(hint));
+  assert.deepEqual(dialogAction(req, { "app:photoshop": false }),
+                   { op: "update", apps: ["premiere", "aftereffects"], to: null, allowUnverified: false });
+
+  const one = at({ "app:premiere": false, "app:aftereffects": false });
+  assert.deepEqual([one.confirm, one.lines[0]], ["Update Photoshop", "Up to 1.5 GB to download."]);
+  assert.ok(!one.lines.includes(hint), "neither of the linked apps is chosen");
+  assert.deepEqual(dialogAction(req, { "app:premiere": false, "app:aftereffects": false }),
+                   { op: "update", apps: ["photoshop"], to: "2.0.photoshop", allowUnverified: false });
+
+  assert.ok(at({ "app:aftereffects": false }).lines.includes(hint));
+  const none = { "app:premiere": false, "app:aftereffects": false, "app:photoshop": false };
+  assert.deepEqual([at(none).canConfirm, at(none).lines[0]], [false, "Choose at least one app."]);
+  assert.equal(dialogAction(req, none), null, "nothing runs");
 });
 
 test("dialog: a build Neutron has not verified", () => {
@@ -382,6 +422,9 @@ test("two yearly versions of one app get distinct list keys and one id in Update
   const r26 = { id: "audition", installed: { year: 2026, dir: "Adobe Audition 2026" }, update: { to: "26.6.0.3", verified: true } };
   assert.notEqual(rowKey(r25), rowKey(r26));
   assert.deepEqual(dialogAction({ kind: "all", rows: [r25, r26] }, {}).apps, ["audition"]);
+  // One choice for both, and no build pinned: the run updates every installed year.
+  assert.equal(dialogModel({ kind: "all", rows: [r25, r26] }, { prefixName: "A" }).picks.length, 1);
+  assert.equal(dialogAction({ kind: "all", rows: [r25, r26] }, {}).to, null);
 });
 
 // --- two installed years of one app ---------------------------------------------------------------

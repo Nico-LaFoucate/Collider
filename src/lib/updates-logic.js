@@ -150,8 +150,8 @@ export function hasVerifiedUpdate(row) {
   return !!u && u.verified === true && u.can_update !== false;
 }
 
-/** What "Update all" in one prefix covers: the verified point updates that can run now. Builds
- *  Neutron has not verified, blocked ones and new yearly versions are never part of it. */
+/** The point updates of one prefix: `include`, the verified ones that can run now, and `exclude`, the rest with why
+ *  (`unverified`, or Mud Hut's reason it is blocked). New yearly versions are in neither. */
 export function updateAllPlan(apps) {
   const include = [], exclude = [];
   for (const row of apps ?? []) {
@@ -162,6 +162,12 @@ export function updateAllPlan(apps) {
     else include.push(row);
   }
   return { include, exclude };
+}
+
+/** The rows the "Update apps" dialog offers: verified updates first, then the ones Neutron has not verified. */
+export function updateChoices(apps) {
+  const { include, exclude } = updateAllPlan(apps);
+  return [...include, ...exclude.filter((e) => e.unverified).map((e) => e.row)];
 }
 
 // --- outcomes --------------------------------------------------------------------------------
@@ -432,6 +438,34 @@ function workLine(prefixName, all, t = defaultTranslate) {
     ? t("You can keep using the apps in “{prefix}” while the updates download. They finish once every Adobe app there is closed.", { prefix: prefixName })
     : t("You can keep using the apps in “{prefix}” while it downloads. It finishes once every Adobe app there is closed.", { prefix: prefixName });
 }
+const capital = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+
+/** The dialog's rows by app: [{id, name, rows, untested}]. `mudhut update` takes an app's id and updates every installed
+ *  year of it that has an update, so two years of one app are one choice. */
+function appGroups(rows) {
+  const out = new Map();
+  for (const r of rows ?? []) {
+    if (!out.has(r.id)) out.set(r.id, { id: r.id, name: r.name, rows: [], untested: false });
+    const a = out.get(r.id);
+    a.rows.push(r);
+    if (r.update?.verified !== true) a.untested = true;
+  }
+  return [...out.values()];
+}
+/** The key of an app's check box in the dialog's choices. Until the user touches it, it is checked when Neutron has
+ *  verified the update, as waiting is the advice for the others. */
+export const pickKey = (id) => `app:${id}`;
+const pickedApps = (req, choices) => appGroups(req.rows).filter((a) => choices[pickKey(a.id)] ?? !a.untested);
+/** The names of apps Mud Hut ties together (`related`) when some of them are chosen and others that have an update here
+ *  are not; else null. */
+function linkedLeftOut(rows, chosen) {
+  const all = appGroups(rows), ids = new Set(chosen.map((a) => a.id));
+  for (const a of chosen) {
+    const group = all.filter((b) => b.id === a.id || a.rows.some((r) => (r.related ?? []).includes(b.id)));
+    if (group.some((b) => !ids.has(b.id))) return group.map((b) => b.name);
+  }
+  return null;
+}
 function snapshotLine(snapshot, t = defaultTranslate) {
   return snapshot
     ? t("A backup copy is kept first and put back if the update fails.")
@@ -452,15 +486,17 @@ export const SPEECH_HELP = "They turn speech into text for captions. Creative Cl
 /**
  * The text of the one update dialog, for each request:
  *   { kind: "update", row, related: [rows] }  one app, a verified point update
- *   { kind: "all", rows }                     every verified point update in the prefix
+ *   { kind: "all", rows, excluded }           the prefix's point updates (updateChoices), each app with a check box;
+ *                                             excluded: updateAllPlan's, of which the blocked ones are named
  *   { kind: "unverified", row, target }       a build Neutron has not verified ("Update anyway")
  *   { kind: "yearly", row }                   a new yearly version, installed next to this one
  *   { kind: "finish", row }                   run an update that stopped partway again
  * ctx = { prefixName, snapshot (the backup setting), appsRunning (fresh from Mud Hut) }.
  * Returns { title, lines, items, options, confirm, cancel, blockedBy }.
  */
-export function dialogModel(req, { prefixName, snapshot = true, appsRunning = [] }, t = defaultTranslate) {
-  const m = { title: "", lines: [], items: [], options: [], confirm: t("Update"), cancel: t("Not now"), blockedBy: null };
+export function dialogModel(req, { prefixName, snapshot = true, appsRunning = [], choices = {} }, t = defaultTranslate) {
+  const m = { title: "", lines: [], picks: [], options: [], confirm: t("Update"), cancel: t("Not now"), blockedBy: null,
+              canConfirm: true };
   const row = req.row;
   const name = row?.name ?? "";
   const verb = req.kind === "yearly" ? t("Installing") : t("Updating");
@@ -484,23 +520,31 @@ export function dialogModel(req, { prefixName, snapshot = true, appsRunning = []
                        value: false });
     }
   } else if (req.kind === "all") {
-    const rows = req.rows ?? [];
+    const chosen = pickedApps(req, choices);
+    const rows = chosen.flatMap((a) => a.rows);
     const sizes = rows.map((r) => r.update?.download_bytes);
     // Each figure is that app's upper bound (apps can share components, so the sum overstates
     // further); still an honest "up to".
     const total = sizes.every((b) => typeof b === "number" && b > 0) ? upToSize(sizes.reduce((a, b) => a + b, 0), t) : null;
-    m.title = t("Update {n} apps in “{prefix}”?", { n: rows.length, prefix: prefixName });
-    m.items = rows.map((r) => `${r.name} ${installedLabel(r)} → ${targetLabel(r.update)}`);
-    m.lines.push(total ? t("They update one after another, {total} to download in total.", { total })
-                       : t("They update one after another."));
+    m.title = t("Update apps in “{prefix}”?", { prefix: prefixName });
+    m.picks = appGroups(req.rows).map((a) => ({
+      key: pickKey(a.id), checked: chosen.some((c) => c.id === a.id), untested: a.untested,
+      label: `${a.name} ${a.rows.map((r) => `${installedLabel(r)} → ${targetLabel(r.update)}`).join(", ")}`,
+    }));
+    if (!chosen.length) m.lines.push(t("Choose at least one app."));
+    else if (rows.length === 1) m.lines.push(total ? t("{total} to download.", { total: capital(total) }) : t("It downloads from Adobe."));
+    else m.lines.push(total ? t("They update one after another, {total} to download in total.", { total })
+                            : t("They update one after another."));
+    const apart = linkedLeftOut(req.rows, chosen);
+    if (apart) m.lines.push(t("{apps} can share projects through Dynamic Link, so it's best to update them together.", { apps: joinNames(apart, t) }));
     m.lines.push(workLine(prefixName, true, t));
     m.lines.push(snapshotLine(snapshot, t));
-    for (const e of req.excluded ?? []) {
-      m.lines.push(e.unverified
-        ? t("Not included: {name} {v}, which is not yet tested by Neutron. You can update it on its own.", { name: e.row.name, v: targetLabel(e.row.update) })
-        : t("Not included: {name}.", { name: e.row.name }) + (e.why ? ` ${e.why}` : ""));
+    for (const e of (req.excluded ?? []).filter((x) => !x.unverified)) {
+      m.lines.push(t("Not included: {name}.", { name: e.row.name }) + (e.why ? ` ${e.why}` : ""));
     }
-    m.confirm = t("Update all");
+    m.canConfirm = chosen.length > 0;
+    m.confirm = !chosen.length ? t("Update") : chosen.length === m.picks.length ? t("Update all")
+      : chosen.length === 1 ? t("Update {name}", { name: chosen[0].name }) : t("Update {n} apps", { n: chosen.length });
   } else if (req.kind === "unverified") {
     const target = req.target;
     // Mud Hut sizes only its recommended target (`update`); a newer build gets no figure.
@@ -561,7 +605,15 @@ export function dialogAction(req, choices = {}) {
     // `--to` pins the build the user saw; it names one app's build, so only for one app.
     return { op: "update", apps, to: apps.length === 1 ? row.update?.to ?? null : null, allowUnverified: false };
   }
-  if (req.kind === "all") return { op: "update", apps: [...new Set((req.rows ?? []).map((r) => r.id))], to: null, allowUnverified: false };
+  if (req.kind === "all") {
+    const chosen = pickedApps(req, choices);
+    if (!chosen.length) return null;
+    // As above: `--to` only when the run is one install of one app. Without it `mudhut update` takes an app's verified
+    // build when there is one, also with --allow-unverified, so a mixed choice gets the builds the dialog named.
+    const only = chosen.length === 1 && chosen[0].rows.length === 1 ? chosen[0].rows[0] : null;
+    return { op: "update", apps: chosen.map((a) => a.id), to: only?.update?.to ?? null,
+             allowUnverified: chosen.some((a) => a.untested) };
+  }
   if (req.kind === "unverified") return { op: "update", apps: [row.id], to: req.target?.to ?? null, allowUnverified: true };
   if (req.kind === "finish") return { op: "update", apps: [row.id], to: null, allowUnverified: false };
   if (req.kind === "yearly") {

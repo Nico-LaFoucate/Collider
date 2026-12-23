@@ -18,7 +18,7 @@
   import SupportPanel from "$lib/SupportPanel.svelte";
   import { upd, startUpdateChecks, stopUpdateChecks, setUpdateHooks, check, checkNow,
            runUpdate, runYearlyInstall, targetLabels, anyJob, outcomeFor } from "$lib/updates.svelte.js";
-  import { updateAllPlan, hasVerifiedUpdate, prefixSummary, readyCount, activeUpdate, waitSentence,
+  import { updateAllPlan, updateChoices, hasVerifiedUpdate, prefixSummary, readyCount, activeUpdate, waitSentence,
            cardView, joinNames, installedLabel, targetLabel, upToSize, downloadDetail, prefixError,
            SPEECH_APPS, SPEECH_LABEL, SPEECH_HELP, rowKey } from "$lib/updates-logic.js";
   import { open } from "@tauri-apps/plugin-dialog";
@@ -547,9 +547,9 @@
     const apps = upd.prefixes[p]?.apps ?? [];
     if (action !== "all" && !row) return;   // Mud Hut no longer reports that app here
     if (action === "all") {
-      const plan = updateAllPlan(apps);
-      if (!plan.include.length) return;
-      udReq = { kind: "all", prefix: p, rows: plan.include, excluded: plan.exclude };
+      const rows = updateChoices(apps);
+      if (!rows.length) return;
+      udReq = { kind: "all", prefix: p, rows, excluded: updateAllPlan(apps).exclude };
     } else if (action === "update") {
       const related = (row.related ?? []).map((id) => apps.find((a) => a.id === id))
         .filter((r) => r && hasVerifiedUpdate(r));
@@ -573,16 +573,16 @@
                          speechPacks: a.speechPacks });
       return;
     }
-    const rows = req.kind === "all" ? req.rows
+    const rows = req.kind === "all" ? req.rows.filter((r) => a.apps.includes(r.id))
       : [req.row, ...(req.related ?? []).filter((r) => a.apps.includes(r.id))];
     runUpdate({ prefix: req.prefix, apps: a.apps, to: a.to, allowUnverified: a.allowUnverified,
                 noSnapshot: settings.adobe_update_snapshot === false,
                 labels: targetLabels(rows, req.kind === "unverified" ? req.target : null) });
   }
 
-  // The Apps header's "Update all": the selected prefix's verified point updates, when there are
-  // two or more (one is the card's own button) and nothing already holds the prefix.
-  const allPlan = $derived(prefix ? updateAllPlan(upd.prefixes[prefix]?.apps) : { include: [], exclude: [] });
+  // The Apps header's "Update apps": the selected prefix's point updates, when there are two or more
+  // (one is the card's own button) and nothing already holds the prefix.
+  const updatable = $derived(prefix ? updateChoices(upd.prefixes[prefix]?.apps) : []);
   const prefixActive = (p) => activeUpdate(upd.jobs[p], upd.prefixes[p]);
   // The nav count: verified point updates ready across every registered prefix.
   const readyN = $derived(upd.supported ? readyCount(upd.prefixes) : 0);
@@ -1053,10 +1053,10 @@
         </div>
       </div>
       <div class="head-actions">
-        {#if prefixValid && allPlan.include.length > 1 && !prefixActive(prefix)}
+        {#if prefixValid && updatable.length > 1 && !prefixActive(prefix)}
           <button class="ghost upd-all" disabled={neutronBusy}
-                  title={neutronBusy ? $tr("Wait for the Neutron update to finish.") : $tr("Update every app that has a tested update")}
-                  onclick={() => openUpdate(prefix, "all")}>{$tr("Update all ({n})", { n: allPlan.include.length })}</button>
+                  title={neutronBusy ? $tr("Wait for the Neutron update to finish.") : $tr("Update every app, or choose some")}
+                  onclick={() => openUpdate(prefix, "all")}>{$tr("Update apps ({n})…", { n: updatable.length })}</button>
         {/if}
         <div class="view-switch" role="group" aria-label={$tr('View')}>
           <button title={$tr('Tiles')} aria-label={$tr('Tiles')} aria-pressed={!listView} onclick={() => setAppsView("tiles")}>
@@ -1325,7 +1325,7 @@
               <button class="ghost sm" disabled={neutronBusy && sm.action.kind !== "view"}
                       title={neutronBusy ? $tr("Wait for the Neutron update to finish.") : ""}
                       onclick={() => onSummaryAction(p.path, sm.action)}>
-                {sm.action.kind === "all" ? $tr("Update all") : sm.action.kind === "update" ? $tr("Update")
+                {sm.action.kind === "all" ? $tr("Update apps…") : sm.action.kind === "update" ? $tr("Update")
                   : sm.action.kind === "finish" ? $tr("Finish update") : $tr("View updates")}
               </button>
             {/if}
@@ -1455,7 +1455,7 @@
               {#each prefixes.filter((x) => x.valid) as p (p.path)}
                 {@const ps = upd.prefixes[p.path]}
                 {@const act = prefixActive(p.path)}
-                {@const plan = updateAllPlan(ps?.apps)}
+                {@const choices = updateChoices(ps?.apps)}
                 {@const lock = lockFor(p.path)}
                 <div class="updv-prefix">
                   <div class="updv-pname">{p.name} <span class="updv-ppath">{p.path}</span></div>
@@ -1514,10 +1514,10 @@
                     {#if !(ps.apps ?? []).length}
                       <div class="updv-quiet">{$tr('No Adobe apps that Mud Hut can update were found here.')}</div>
                     {/if}
-                    {#if plan.include.length > 1 && !act}
+                    {#if choices.length > 1 && !act}
                       <div class="updv-all">
                         <button class="primary sm" disabled={!!lock} title={lock ?? ""}
-                                onclick={() => openUpdate(p.path, "all")}>{$tr("Update all in {name} ({n})", { name: p.name, n: plan.include.length })}</button>
+                                onclick={() => openUpdate(p.path, "all")}>{$tr("Update apps in {name} ({n})…", { name: p.name, n: choices.length })}</button>
                       </div>
                     {/if}
                   {/if}

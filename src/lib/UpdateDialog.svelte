@@ -17,7 +17,8 @@
   let checking = $state(true);
   let choices = $state({});
   const appsRunning = $derived(checking ? [] : (upd.prefixes[req.prefix]?.apps_running ?? []));
-  const m = $derived(dialogModel(req, { prefixName, snapshot, appsRunning }, $tr));
+  const m = $derived(dialogModel(req, { prefixName, snapshot, appsRunning, choices }, $tr));
+  const allPicked = $derived(m.picks.every((p) => p.checked));
   // For a build Neutron has not verified, waiting is the recommended answer, so it is the button
   // that looks like the default.
   const waitFirst = $derived(req.kind === "unverified");
@@ -33,6 +34,8 @@
     recheck();
   });
 
+  function pickAll(on) { for (const p of m.picks) choices[p.key] = on; }
+
   function confirm() {
     const a = dialogAction(req, choices);
     if (a) onconfirm?.(a);
@@ -42,13 +45,23 @@
 
 <svelte:window {onkeydown} />
 
-<div class="ud-back">
+<!-- With check boxes the panel hangs from the top: a line that comes or goes below them must not move them. -->
+<div class="ud-back" class:top={m.picks.length > 0}>
   <div class="ud" role="dialog" aria-modal="true" aria-labelledby="ud-title">
     <div class="ud-title" id="ud-title">{m.title}</div>
-    {#if m.items.length}
-      <ul class="ud-items">
-        {#each m.items as it}<li>{it}</li>{/each}
-      </ul>
+    {#if m.picks.length}
+      <div class="ud-picks">
+        {#each m.picks as p, i (p.key)}
+          {#if p.untested && !m.picks[i - 1]?.untested}<div class="ud-group">{$tr('Not yet tested by Neutron, so there may be unknown issues.')}</div>{/if}
+          <label class="ud-opt">
+            <input type="checkbox" checked={p.checked} onchange={(e) => (choices[p.key] = e.currentTarget.checked)} />
+            <span>{p.label}</span>
+          </label>
+        {/each}
+        {#if m.picks.length > 2}
+          <button class="ud-link ud-all" onclick={() => pickAll(!allPicked)}>{allPicked ? $tr('Clear all') : $tr('Select all')}</button>
+        {/if}
+      </div>
     {/if}
     {#each m.lines as line}
       <div class="ud-line">{line}</div>
@@ -77,7 +90,7 @@
         <button class="ud-primary" onclick={() => oncancel?.()}>{m.cancel}</button>
         <button class="ud-ghost" disabled={checking || !!m.blockedBy} onclick={confirm}>{m.confirm}</button>
       {:else}
-        <button class="ud-primary" disabled={checking || !!m.blockedBy} onclick={confirm}>{m.confirm}</button>
+        <button class="ud-primary" disabled={checking || !!m.blockedBy || !m.canConfirm} onclick={confirm}>{m.confirm}</button>
         <button class="ud-ghost" onclick={() => oncancel?.()}>{m.cancel}</button>
       {/if}
     </div>
@@ -87,6 +100,8 @@
 <style>
   .ud-back { position: fixed; inset: 0; z-index: 200; background: rgba(0,0,0,0.55);
              display: flex; align-items: center; justify-content: center; padding: 24px; }
+  .ud-back.top { align-items: flex-start; padding-top: min(9vh, 72px); }
+  .ud-back.top .ud { max-height: calc(100vh - min(9vh, 72px) - 24px); }
   .ud { width: 100%; max-width: 460px; max-height: calc(100vh - 48px); overflow-y: auto;
         padding: 20px 22px; border-radius: 12px; background: #17171c;
         border: 1px solid rgba(255,255,255,0.12); box-shadow: 0 18px 48px -12px rgba(0,0,0,0.8);
@@ -94,7 +109,9 @@
   .ud-title { font-size: 15px; font-weight: 600; color: #f0f0f2; margin-bottom: 2px; }
   .ud-line { font-size: 12.5px; color: rgba(255,255,255,0.7); line-height: 1.5; }
   .ud-line.muted { color: rgba(255,255,255,0.45); }
-  .ud-items { margin: 0; padding-left: 18px; font-size: 12.5px; color: #e8e8ec; line-height: 1.6; }
+  .ud-picks { display: flex; flex-direction: column; gap: 5px; }
+  .ud-group { font-size: 11.5px; color: rgba(255,255,255,0.45); margin-top: 5px; }
+  .ud-link.ud-all { align-self: flex-start; margin: 3px 0 0; }
   .ud-opt { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; color: rgba(255,255,255,0.85);
             cursor: pointer; line-height: 1.45; margin-top: 2px; }
   .ud-opt input { accent-color: #9a5cf5; margin-top: 3px; }
