@@ -84,6 +84,15 @@ pub struct Settings {
     /// rest of Collider's settings instead of the webview's localStorage.
     #[serde(default)]
     pub language: Option<String>,
+
+    /// Collider's own look (Preferences → Appearance), not the apps' window decoration above:
+    /// "very-dark" | "dark" | "light". Default "very-dark".
+    #[serde(default = "default_app_theme")]
+    pub app_theme: String,
+    /// Collider's accent colour: "lavender" | "blue" | "teal" | "green" | "orange" |
+    /// "pink" | "slate". Default "lavender" ("ae" is its old name).
+    #[serde(default = "default_app_accent")]
+    pub app_accent: String,
 }
 
 /// One registered prefix. `name` is the user's label — the path alone is a poor identifier
@@ -95,6 +104,8 @@ pub struct PrefixEntry {
 }
 
 fn default_theme() -> String { "dark".into() }
+fn default_app_theme() -> String { "very-dark".into() }
+fn default_app_accent() -> String { "lavender".into() }
 fn default_button_icon_set() -> String { "none".into() }
 fn default_true() -> bool { true }
 
@@ -111,6 +122,8 @@ impl Default for Settings {
             adobe_update_check: true,
             adobe_update_snapshot: true,
             language: None,
+            app_theme: default_app_theme(),
+            app_accent: default_app_accent(),
         }
     }
 }
@@ -247,6 +260,14 @@ fn sanitize(s: &mut Settings, fell_back: &mut Vec<String>) {
     if !matches!(s.theme.as_str(), "dark" | "light" | "custom") {
         fell_back.push(format!("\"theme\" value {:?}", s.theme));
         s.theme = d.theme;
+    }
+    if !matches!(s.app_theme.as_str(), "very-dark" | "dark" | "light") {
+        fell_back.push(format!("\"app_theme\" value {:?}", s.app_theme));
+        s.app_theme = d.app_theme;
+    }
+    if !matches!(s.app_accent.as_str(), "lavender" | "ae" | "blue" | "teal" | "green" | "orange" | "pink" | "slate") {
+        fell_back.push(format!("\"app_accent\" value {:?}", s.app_accent));
+        s.app_accent = d.app_accent;
     }
     let set = s.button_icon_set.as_str();
     if set != "custom" && !crate::core::caption_icons::SET_IDS.contains(&set) {
@@ -543,7 +564,9 @@ mod tests {
   "selected_prefix": "/data/prefixes/programs",
   "adobe_update_check": false,
   "adobe_update_snapshot": false,
-  "language": "zh-CN"
+  "language": "zh-CN",
+  "app_theme": "light",
+  "app_accent": "teal"
 }"#;
 
     fn full() -> serde_json::Value { serde_json::from_str(CONFIG_FULL).unwrap() }
@@ -636,6 +659,8 @@ mod tests {
         for (field, bad, default) in [
             ("theme", serde_json::json!("purple"), serde_json::json!("dark")),
             ("button_icon_set", serde_json::json!("aqua"), serde_json::json!("none")),
+            ("app_theme", serde_json::json!("purple"), serde_json::json!("very-dark")),
+            ("app_accent", serde_json::json!("beige"), serde_json::json!("lavender")),
             ("scale_mode", serde_json::json!("sometimes"), serde_json::json!("auto")),
             ("scale_value", serde_json::json!(-2.0), serde_json::Value::Null),
             ("scale_value", serde_json::json!(0), serde_json::Value::Null),

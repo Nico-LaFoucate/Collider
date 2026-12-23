@@ -24,10 +24,11 @@
 
 import { writable, derived, get } from "svelte/store";
 import zhCN from "./locales/zh-CN.js";
+import zhCNLocal from "./locales/zh-CN.local.js";   // strings only this Collider's interface has
 
 export const DICTIONARIES = {
   en: {},                 // source language: key === displayed text
-  "zh-CN": zhCN,
+  "zh-CN": { ...zhCN, ...zhCNLocal },
 };
 
 export const LOCALE_LABELS = {

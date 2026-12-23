@@ -72,13 +72,15 @@ If the AppImage step fails:
 
 | What | Where |
 | --- | --- |
-| Pages, layout and the Preferences tab | `src/routes/+page.svelte` |
-| App tiles | `src/lib/AppCard.svelte` |
+| Pages, the sidebar and the Preferences page | `src/routes/+page.svelte` |
+| App cards | `src/lib/AppCard.svelte` |
+| App themes and accents, buttons, lists, switches and dialogs (the libadwaita look) | `src/app.css` |
 | Front end ↔ back end calls | `src/lib/api.js` (one wrapper per command) |
 | Commands the front end can call | `src-tauri/src/commands.rs` |
 | Talking to the Neutron CLI | `src-tauri/src/neutron/mod.rs` |
 | Talking to Mud Hut | `src-tauri/src/mudhut/mod.rs` |
 | Launching, prefixes, display, settings and theming | `src-tauri/src/core/` |
+| Importing plugin folders (unpacked extension panels, downloads holding several) | `src-tauri/src/core/plugin_folders.rs` |
 
 Behavior belongs in the Neutron CLI; Collider is a front end for it. `neutron --help` lists the
 commands, and the CLI is the authority on how they behave.

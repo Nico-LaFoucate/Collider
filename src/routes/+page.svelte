@@ -2,7 +2,7 @@
   import { t, tr, locale, setLocale, resolveLocale, systemLocale, LOCALE_LABELS, listSeparator, joinComma, joinAnd, splitPlaceholder } from "$lib/i18n";
   import { prefixInfo, doctor, listApps,
            getSettings, setSettings, settingsLocation, detectScale, getThemePresets, getIconSets,
-           importIconSet, versions, neutronSetup, neutronUninstall, appimagePath,
+           importIconSet, versions, checkNeutronUpdates, neutronSetup, neutronUninstall, appimagePath,
            mudhutApps, installApp, workingPrefix,
            listPrefixes, discoverPrefixes, addPrefix, removePrefix, renamePrefix,
            selectPrefix, provisionPrefix, fontsCheck, fontsRepair, programsInstall, programsDotnet, chooseFolder,
@@ -153,6 +153,16 @@
   let dotnetJob = $state({ running: false, msg: null, err: null });
   let dotnetNeeded = $derived(dotnet48 ? [] : programs.filter((p) => p.needs_dotnet === "4.8").map((p) => p.name));
   let refreshing = $state(false); // header Refresh button state
+  // Mud Hut names apps by Adobe's four-letter SAP codes; the tiles show the two letters of Adobe's icons.
+  const SAP_BADGES = { AEFT: "Ae", PHSP: "Ps", PPRO: "Pr", ILST: "Ai", AME: "Me", LTRM: "Lr", LRCC: "Lr", FLPR: "An",
+                       AUDT: "Au", IDSN: "Id", DRWV: "Dw", ACR: "Cr", KBRG: "Br", CHAR: "Ch" };
+  const sapBadge = (a) => SAP_BADGES[a?.sap] ?? (a?.name ?? a?.sap ?? "").slice(0, 2);
+  // Header-bar menus (Debug, main menu): the one open, or null.
+  let menu = $state(null);
+  function toggleMenu(name) { menu = menu === name ? null : name; }
+  function go(v) { menu = null; view = v; }
+  // The settings gear: Preferences, and pressed again on Preferences it goes back Home.
+  function toggleSettings() { menu = null; if (view === "preferences") view = "apps"; else openPreferences(); }
 
   // --- view switching + Preferences (settings) ---
   let view = $state("apps");                    // "apps" | "plugins" | "prefixes" | "mudhut" | "preferences" | "support"
@@ -319,7 +329,34 @@
   let settingsDir = $state(null);
   let settings = $state({ scale_mode: "auto", scale_value: 1.5,
                           theme: "dark", custom_colors: null, button_icon_set: "none",
-                          language: null });
+                          app_theme: "very-dark", app_accent: "lavender", language: null });
+
+  // --- Collider's own look (Preferences → Appearance) ---
+  // Not the window-decoration theme below it, which is what Neutron draws around the apps. Applied as
+  // data-theme / data-accent on <html> (app.css), and kept in localStorage so app.html applies it before the
+  // first paint next time.
+  const APP_THEMES = [
+    { id: "very-dark", label: "Very dark", swatch: ["#0b0b0d", "#16161a"] },
+    { id: "dark", label: "Dark", swatch: ["#222226", "#36363a"] },
+    { id: "light", label: "Light", swatch: ["#fafafb", "#ffffff"] },
+  ];
+  const ACCENTS = [
+    { id: "lavender", label: "Lavender", color: "#9999ff" }, { id: "blue", label: "Blue", color: "#3584e4" },
+    { id: "teal", label: "Teal", color: "#2190a4" }, { id: "green", label: "Green", color: "#3a944a" },
+    { id: "orange", label: "Orange", color: "#e66100" }, { id: "pink", label: "Pink", color: "#d56199" },
+    { id: "slate", label: "Slate", color: "#6f8396" },
+  ];
+  // "ae" is lavender's old name, from settings saved before it was renamed.
+  const accentOf = (s) => (!s.app_accent || s.app_accent === "ae" ? "lavender" : s.app_accent);
+  let appearanceLoaded = $state(false);   // until the settings are read, app.html's copy stays as it is
+  $effect(() => {
+    if (!appearanceLoaded) return;
+    const theme = settings.app_theme || "very-dark", accent = accentOf(settings);
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.dataset.accent = accent;
+    try { localStorage.setItem("collider-appearance", JSON.stringify({ theme, accent })); } catch {}
+  });
+  function setAppearance(key, value) { settings[key] = value; saveSettings(); }
   let iconSets = $state([]);                                  // [{ id, label }] from the backend
   let detectedScale = $state(null);                           // `neutron display`: { scale, dpi, windows_step, warning, ... }
   // The Windows scale steps (DECISIONS C21): Adobe's UI is laid out for these, and anything in
@@ -342,6 +379,16 @@
   // `prefixes` step then names the skipped prefixes in `detail`.
   const updatePrefixesNote = $derived(
     nrun.result?.steps?.find((st) => st.step === "prefixes")?.detail ?? null);
+  // "Check for updates" (Preferences → Neutron): what `neutron update` would bring, nothing changed. null until
+  // checked; { checking } while asking GitHub; then the backend's answer, or { error }.
+  let nupd = $state(null);
+  async function checkNeutron() {
+    nupd = { checking: true };
+    try { nupd = { ...(await checkNeutronUpdates()), checkedAt: new Date().toISOString() }; }
+    catch (e) { nupd = { error: String(e) }; }
+  }
+  const PIECE_STATUS = { update: "Update available", current: "Up to date", newer: "Newer than the latest release",
+                         missing: "Not installed", unknown: "Couldn't check" };
   let confirmUninstall = $state(false);
   let uninstallPrefixes = $state(false);
   let uninstalled = $state(null);       // the uninstall result, once it has run
@@ -373,6 +420,7 @@
         if (installed && me && me !== installed) downloadedCopy = me;
       }
       await loadVersions();
+      if (kind === "update" && nupd && !nupd.checking) checkNeutron();
       await loadPrefixes();
       if (prefixValid) await refresh();
     } catch (e) {
@@ -493,6 +541,7 @@
 
   onMount(async () => {
     try { settings = await getSettings(); } catch (_) {}
+    appearanceLoaded = true;
     applyLanguageSetting();
     try { settingsDir = await settingsLocation(); } catch (_) {}
     await loadVersions();
@@ -929,28 +978,103 @@
 
 </script>
 
-<div class="app">
-  <!-- Title strip: not a bar of its own, just the empty top of the page. The bare attribute makes
-       the strip itself (not its children) the drag region; the buttons are drawn here so they
-       match the rest of the UI. -->
-  <div class="titlebar" data-tauri-drag-region>
-    <div class="win-controls">
-      <button class="win-btn" title={$tr('Minimize')} aria-label={$tr('Minimize')} onclick={() => win.minimize()}>
-        <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 5.5h8" /></svg>
-      </button>
-      <button class="win-btn" title={$tr(maximized ? "Restore" : "Maximize")}
-              aria-label={$tr(maximized ? "Restore" : "Maximize")} onclick={() => win.toggleMaximize()}>
-        {#if maximized}
-          <svg width="10" height="10" viewBox="0 0 10 10"><path d="M3.5 3.5v-2h5v5h-2" /><rect x="1.5" y="3.5" width="5" height="5" /></svg>
-        {:else}
-          <svg width="10" height="10" viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7" /></svg>
-        {/if}
-      </button>
-      <button class="win-btn close" title={$tr('Close')} aria-label={$tr('Close')} onclick={() => win.close()}>
-        <svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 2l6 6M8 2l-6 6" /></svg>
-      </button>
+<svelte:window onclick={(e) => { if (menu && !e.target.closest?.(".menu-anchor")) menu = null; }}
+               onkeydown={(e) => { if (e.key === "Escape") menu = null; }} />
+
+<!-- Switch the whole app to another registered prefix (the same as Use on the Prefixes page). -->
+{#snippet prefixBar(extra)}
+  <div class="clamp bar">
+    <div class="prefix-bar">
+      <label class="prefix-pick" title={prefix ?? ""}>
+        <span class="caption-heading faint">{$tr("Prefix")}</span>
+        <select class="dropdown" value={prefix ?? ""} onchange={(e) => useprefix(e.currentTarget.value)}>
+          {#each prefixes.filter((p) => p.valid || p.path === prefix) as p (p.path)}
+            <option value={p.path}>{p.name}</option>
+          {/each}
+          {#if prefix && !prefixes.some((p) => p.path === prefix)}<option value={prefix}>{prefix}</option>{/if}
+        </select>
+      </label>
+      {#if info}<span class="tag {info.valid ? 'ok' : 'bad'}">{info.valid ? $tr("valid") : $tr("invalid")}</span>{/if}
+      <span class="prefix-path dim">{prefix}</span>
+      {@render extra?.()}
     </div>
   </div>
+{/snippet}
+
+<div class="app">
+  <!-- No title bar: the window is undecorated, the sidebar holds the navigation, and its empty space drags the
+       window (the bare attribute makes the element itself, not its children, the drag region; double-click
+       maximizes). The buttons sit in the sidebar's own colour and only show a tint on hover or when active. -->
+  <aside class="sidebar" data-tauri-drag-region>
+    <div class="brand" data-tauri-drag-region>
+      <div class="logo" aria-hidden="true"></div>
+      <div class="brand-text" data-tauri-drag-region>
+        <div class="brand-name">Collider</div>
+        <div class="brand-by">{$tr("Adobe apps on Linux")}</div>
+      </div>
+    </div>
+
+    <nav class="nav" data-tauri-drag-region>
+      <button class="nav-item" class:on={view === "apps"} onclick={() => go("apps")}>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 7.5 8 3l5.5 4.5V13a.5.5 0 0 1-.5.5h-3v-4h-4v4H3a.5.5 0 0 1-.5-.5z" /></svg><span>{$tr("Home")}</span></button>
+      <button class="nav-item" class:on={view === "plugins"} onclick={() => go("plugins")}>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2.5h4v2a1.5 1.5 0 0 0 3 0v-.5h.5v4H12a1.5 1.5 0 0 0 0 3h1.5v3h-11v-11H6z" /></svg><span>{$tr("Plugins")}</span></button>
+      <button class="nav-item" class:on={view === "mudhut"} onclick={() => { menu = null; openMudHut(); }}>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m0 0L5 7m3 3 3-3M2.5 11v2.5h11V11" /></svg><span>Mud Hut</span>
+        {#if readyN}<span class="count" title={$tr("Adobe app updates ready to install")}>{readyN}</span>{/if}</button>
+      <button class="nav-item" class:on={view === "prefixes"} onclick={() => { menu = null; openPrefixes(); }}>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h4.5a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z" /></svg><span>{$tr("Prefixes")}</span></button>
+    </nav>
+
+    <div class="nav-spacer" data-tauri-drag-region></div>
+
+    <nav class="nav">
+      <div class="menu-anchor">
+        <button class="nav-item" class:on={menu === "debug"} onclick={() => toggleMenu("debug")}
+                title={$tr("Health checks, logs and details for a bug report")}>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 14A5.5 5.5 0 1 0 8 3a5.5 5.5 0 0 0 0 11zM8 5.5V8.5M8 10.5v.5" /></svg>
+          <span>{$tr("Debug")}</span>
+          {#if health && health.checks?.some((c) => !c.ok)}<span class="dot bad"></span>
+          {:else if health && health.checks?.some((c) => c.warning)}<span class="dot warn"></span>{/if}
+        </button>
+        {#if menu === "debug"}
+          <div class="popover debug-pop">
+            <div class="popover-label">{$tr("System")}{prefixValid ? ` · ${prefixes.find((p) => p.selected)?.name ?? $tr("Neutron prefix")}` : ""}</div>
+            {#if health}
+              <div class="sys-list">
+                {#each health.checks as c}
+                  <div class="sys-row" title={c.detail ?? ""}>
+                    <span class="dot {!c.ok ? 'bad' : c.warning ? 'warn' : 'ok'}"></span>
+                    <span class="sys-name">{c.name}</span>
+                  </div>
+                {/each}
+              </div>
+            {:else}
+              <div class="sys-empty dim">{$tr("Not checked. Refresh to check.")}</div>
+            {/if}
+            <div class="popover-sep"></div>
+            <button class="popover-item" disabled={!prefixValid || refreshing} onclick={() => { menu = null; refresh(); }}>
+              {refreshing ? $tr("Checking…") : $tr("Check again")}</button>
+            <button class="popover-item" title={$tr("Everything a bug report needs, with your personal details replaced")}
+                    onclick={() => { menu = null; reportOpen = true; }}>{$tr("Copy details for a bug report…")}</button>
+          </div>
+        {/if}
+      </div>
+      <button class="nav-item" class:on={view === "support"} onclick={() => go("support")}>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13.5S2.5 10.2 2.5 6.3A2.8 2.8 0 0 1 8 5a2.8 2.8 0 0 1 5.5 1.3c0 3.9-5.5 7.2-5.5 7.2z" /></svg>
+        <span>{$tr("Support")}</span></button>
+      <button class="nav-item gear" class:on={view === "preferences"} onclick={toggleSettings}>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.6 1.5h2.8l.4 1.9 1.3.7 1.8-.7 1.4 2.4-1.5 1.3v1.6l1.5 1.3-1.4 2.4-1.8-.7-1.3.7-.4 1.9H6.6l-.4-1.9-1.3-.7-1.8.7-1.4-2.4 1.5-1.3V7.1L1.7 5.8l1.4-2.4 1.8.7 1.3-.7z" /><circle cx="8" cy="8" r="2.2" /></svg>
+        <span>{$tr("Preferences")}</span>
+        {#if nupd?.updates}<span class="dot accent-dot" title={$tr("A Neutron update is available")}></span>{/if}</button>
+    </nav>
+
+    <div class="cli-line" data-tauri-drag-region>
+      {#if vers?.cli}<span class="dot ok"></span> Neutron {vers.cli}
+      {:else if vers}<span class="dot bad"></span> {$tr("Neutron not installed")}{/if}
+    </div>
+  </aside>
+
   {#if !maximized}
     {#each EDGES as [cls, dir]}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -958,341 +1082,305 @@
     {/each}
   {/if}
 
-  <div class="shell">
-  <aside>
-    <div class="brand">
-      <div class="logo" aria-hidden="true"></div>
-      <div>
-        <div class="brand-name">Collider</div>
-        <div class="brand-by">{$tr('by Nico LaFoucate')}</div>
-      </div>
-    </div>
-    <nav>
-      <div class="nav-section">{$tr('Library')}</div>
-      <div class="nav-item" class:active={view === "apps"} role="button" tabindex="0"
-           onclick={() => (view = "apps")}>{$tr('All apps')}</div>
-      <div class="nav-item" class:active={view === "plugins"} role="button" tabindex="0"
-           onclick={() => (view = "plugins")}>{$tr('Plugins')}</div>
-      <div class="nav-section">{$tr('Tools')}</div>
-      <div class="nav-item" class:active={view === "mudhut"} role="button" tabindex="0"
-           onclick={openMudHut}>Mud Hut
-        {#if readyN}<span class="nav-count" title={$tr('Adobe app updates ready to install')}>{readyN}</span>{/if}
-      </div>
-      <div class="nav-item" class:active={view === "prefixes"} role="button" tabindex="0"
-           onclick={openPrefixes}>{$tr('Prefixes')}</div>
-      <div class="nav-item" class:active={view === "preferences"} role="button" tabindex="0"
-           onclick={openPreferences}>{$tr('Preferences')}</div>
-      <div class="nav-item" class:active={view === "support"} role="button" tabindex="0"
-           onclick={() => (view = "support")}>{$tr('Support')}</div>
-    </nav>
-
-    <div class="sys">
-      <div class="nav-section">{$tr('System')}</div>
-      {#if health}
-        <div class="sys-list">
-          {#each health.checks as c}
-            <div class="sys-row" title={c.detail ?? ""}>
-              <span class="dot {!c.ok ? 'bad' : c.warning ? 'warn' : 'ok'}"></span>
-              <span class="sys-name">{c.name}</span>
-            </div>
-          {/each}
-        </div>
-      {:else}
-        <div class="sys-empty">{$tr('Not checked — hit Refresh')}</div>
-      {/if}
-      <button class="sys-btn" onclick={() => (reportOpen = true)}
-              title={$tr('Everything a bug report needs, with your personal details replaced')}>{$tr('Copy details')}</button>
-    </div>
-
-  </aside>
-
   <main>
+  <!-- The top edge of the page drags the window too; the window buttons float at its right, faint until hovered. -->
+  <div class="drag-strip" data-tauri-drag-region></div>
+  <div class="win-controls">
+    <button class="win-btn" title={$tr("Minimize")} aria-label={$tr("Minimize")} onclick={() => win.minimize()}>
+      <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1.5 5h7" /></svg>
+    </button>
+    <button class="win-btn" title={maximized ? $tr("Restore") : $tr("Maximize")}
+            aria-label={maximized ? $tr("Restore") : $tr("Maximize")} onclick={() => win.toggleMaximize()}>
+      {#if maximized}
+        <svg width="10" height="10" viewBox="0 0 10 10"><path d="M3.5 3.5v-2h5v5h-2" /><rect x="1.5" y="3.5" width="5" height="5" /></svg>
+      {:else}
+        <svg width="10" height="10" viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7" /></svg>
+      {/if}
+    </button>
+    <button class="win-btn close" title={$tr("Close")} aria-label={$tr("Close")} onclick={() => win.close()}>
+      <svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 2l6 6M8 2l-6 6" /></svg>
+    </button>
+  </div>
+  {#key view}
+  <div class="scroll">
   {#if view === "apps"}
-    <header>
-      <div>
-        <div class="title">{$tr('All apps')}</div>
-        <div class="subtitle">
-          {#if prefixValid}
-            {prefixes.find((p) => p.selected)?.name ?? $tr("Neutron prefix")} · {prefix}
-            {#if info}· {info.valid ? $tr("valid") : $tr("invalid")}{/if}
-          {:else}
-            {$tr("No prefix selected")}
-          {/if}
-        </div>
-      </div>
-      <div class="head-actions">
-        {#if prefixValid && allPlan.include.length > 1 && !prefixActive(prefix)}
-          <button class="ghost upd-all" disabled={neutronBusy}
-                  title={neutronBusy ? $tr("Wait for the Neutron update to finish.") : $tr("Update every app that has a tested update")}
-                  onclick={() => openUpdate(prefix, "all")}>{$tr("Update all ({n})", { n: allPlan.include.length })}</button>
-        {/if}
-        <button class="ghost" onclick={refresh} disabled={refreshing}>{$tr('↻ Refresh')}</button>
-      </div>
-    </header>
-
-    <div class="scroll">
-    {#if error}
-      <div class="banner err">{error}</div>
-    {/if}
-
     {#if vers && !neutronReady}
-      <!-- First run: nothing set up yet. `neutron setup` downloads everything; the CLI itself is
-           fetched first when it is missing (the Collider AppImage on its own). -->
-      <section class="setup">
-        <div class="setup-title">{$tr('Set up Neutron')}</div>
-        <div class="setup-body">
+      <!-- First run: nothing set up yet. `neutron setup` downloads everything; the CLI itself is fetched
+           first when it is missing (the Collider AppImage on its own). -->
+      <section class="status-page">
+        <div class="app-mark enter" aria-hidden="true"></div>
+        <div class="title-1 enter-1">{$tr("Set up Neutron")}</div>
+        <div class="body enter-1">
           {$tr("Neutron downloads its Wine runtime and the Mud Hut installer from GitHub, Microsoft's Visual C++ runtimes and GDI+ from Microsoft, Microsoft's core fonts and d3dcompiler_47 from public copies of Microsoft's original files (each checked against a pinned checksum), and Adobe's Creative Cloud package from Adobe. You may be asked for your password: to install the system packages Neutron needs, if any are missing, and to turn on ntsync, which makes the apps much faster.")}
         </div>
         {#if nrun.phase === "running"}
-          <div class="install-stage">{nrun.stage}</div>
-          <div class="install-msg">{nrun.msg}</div>
+          <div class="run-line"><span class="spinner"></span><span class="run-stage">{nrun.stage}</span></div>
+          <div class="caption dim ellipsis-line">{nrun.msg}</div>
         {:else if nrun.phase === "error" && nrun.prereqs?.can_install}
-          <div class="prereq">
-            <div class="prereq-h">{$tr('Neutron needs {what} from your system', { what: prereqWhat })}</div>
-            <div class="prereq-d">
+          <div class="card prereq">
+            <div class="heading t-warning">{$tr("Neutron needs {what} from your system", { what: prereqWhat })}</div>
+            <div class="caption dim">
               {$tr(nrun.prereqs.missing.length > 1
-                ? 'Collider can install them now{ntsync}. Your system will ask for your password once, then setup carries on. It runs:'
-                : 'Collider can install it now{ntsync}. Your system will ask for your password once, then setup carries on. It runs:',
-                { ntsync: nrun.prereqs.ntsync ? $tr(', and turn on ntsync, which makes the apps much faster') : "" })}
+                ? "Collider can install them now{ntsync}. Your system will ask for your password once, then setup carries on. It runs:"
+                : "Collider can install it now{ntsync}. Your system will ask for your password once, then setup carries on. It runs:",
+                { ntsync: nrun.prereqs.ntsync ? $tr(", and turn on ntsync, which makes the apps much faster") : "" })}
             </div>
-            <code class="prereq-cmd">{nrun.prereqs.command}</code>
+            <code class="prereq-cmd selectable">{nrun.prereqs.command}</code>
             {#if nrun.prereqs.failed}
               {@const failWhy = nrun.prereqs.failed}
-              {@const failPeriod = ".?!".includes(String(failWhy).slice(-1)) ? "" : $tr('.')}
-              <div class="prereq-fail">{$tr("The last try didn't finish: {why}{period}", { why: failWhy, period: failPeriod })}</div>
+              {@const failPeriod = ".?!".includes(String(failWhy).slice(-1)) ? "" : $tr(".")}
+              <div class="caption t-error">{$tr("The last try didn't finish: {why}{period}", { why: failWhy, period: failPeriod })}</div>
             {/if}
           </div>
         {:else if nrun.phase === "error" && nrun.prereqs?.how}
-          <div class="banner err">
-            {$tr('Neutron needs {what} from your system. To finish: {how}.', { what: prereqWhat, how: nrun.prereqs.how })}
-          </div>
+          <div class="banner err"><span>{$tr("Neutron needs {what} from your system. To finish: {how}.", { what: prereqWhat, how: nrun.prereqs.how })}</span></div>
         {:else if nrun.phase === "error"}
-          <div class="banner err">{nrun.error}</div>
+          <div class="banner err"><span>{nrun.error}</span></div>
         {/if}
-        <div class="setup-actions">
+        <div class="button-row enter-2">
           {#if nrun.phase === "error" && nrun.prereqs?.can_install}
-            <button class="primary" onclick={() => runNeutron("setup", true)}>{$tr('Install and continue')}</button>
+            <button class="btn pill suggested" onclick={() => runNeutron("setup", true)}>{$tr("Install and continue")}</button>
           {:else}
-            <button class="primary" onclick={() => runNeutron("setup")} disabled={nrun.phase === "running"}>
+            <button class="btn pill suggested" onclick={() => runNeutron("setup")} disabled={nrun.phase === "running"}>
               {nrun.phase === "running" ? $tr("Setting up…") : nrun.phase === "error" ? $tr("Try again") : $tr("Set up")}
             </button>
           {/if}
         </div>
       </section>
     {:else if !prefixValid}
-      <!-- First run, or every registered prefix has gone missing. Showing an empty library here
-           would be a dead end: it reads as "no apps installed" when the real problem is that
-           Collider doesn't know where to look. -->
-      <section class="setup">
-        <div class="setup-title">{$tr('No Neutron prefix yet')}</div>
+      <!-- First run, or every registered prefix has gone missing. Showing an empty library here would be a
+           dead end: it reads as "no apps installed" when the real problem is that Collider doesn't know where
+           to look. -->
+      <section class="status-page">
+        <div class="app-mark enter" aria-hidden="true"></div>
+        <div class="title-1 enter-1">{$tr("No Neutron prefix yet")}</div>
         {#if downloadedCopy}
-          <div class="banner ok-note">
-            {$tr('Neutron is set up, and Collider is now in your app menu. You can delete the file you downloaded:')}
-            <code>{downloadedCopy}</code>
-          </div>
+          <div class="banner ok"><span>{$tr("Neutron is set up, and Collider is now in your app menu. You can delete the file you downloaded:")} <code>{downloadedCopy}</code></span></div>
         {/if}
-        <div class="setup-body">
-          {$tr('Collider runs apps from a wine prefix. Point it at one you already have, let Mud Hut build one with Adobe apps at')}
-          <code>{defaultNewPrefix}</code>{$tr(', or set up an empty prefix for other Windows programs')}{#if programsTarget}{$tr(' at ')}<code>{programsTarget}</code>{/if}{$tr('.')}
+        <div class="body enter-1">
+          {$tr("Collider runs Adobe apps from a wine prefix. Point it at one you already have, let Mud Hut build one with Adobe apps at")} <code>{defaultNewPrefix}</code>{$tr(", or set up an empty prefix for other Windows programs")}{#if programsTarget}{$tr(" at ")}<code>{programsTarget}</code>{/if}{$tr(".")}
         </div>
         {#if progPrefix.running}
-          <div class="prov">
-            <div class="prov-bar"><div class="prov-fill" style="width: {progPrefix.pct}%"></div></div>
-            <div class="prov-msg">{progPrefix.pct}% · {progPrefix.msg}</div>
+          <div class="prog-block">
+            <div class="progress"><div style="width: {progPrefix.pct}%"></div></div>
+            <div class="caption dim ellipsis-line">{progPrefix.pct}% · {progPrefix.msg}</div>
           </div>
         {:else if progPrefix.err}
-          <div class="banner err">{progPrefix.err}</div>
+          <div class="banner err"><span>{progPrefix.err}</span></div>
         {/if}
-        <div class="setup-actions">
-          <button class="primary" onclick={chooseExistingPrefix} disabled={progPrefix.running}>{$tr('Choose existing…')}</button>
-          <button class="ghost" onclick={openMudHut} disabled={progPrefix.running}>{$tr('Set one up with Mud Hut')}</button>
-          <button class="ghost" onclick={setUpProgramsPrefix} disabled={progPrefix.running}
-                  title={$tr('An empty prefix, no Adobe apps: install other Windows programs into it. Takes a few minutes.')}>
-            {progPrefix.running ? $tr("Setting up…") : $tr("Set up a prefix for other programs")}</button>
+        <div class="button-row enter-2">
+          <button class="btn pill suggested" onclick={openMudHut} disabled={progPrefix.running}>{$tr("Install Adobe apps")}</button>
+          <button class="btn pill" onclick={chooseExistingPrefix} disabled={progPrefix.running}>{$tr("Choose existing…")}</button>
         </div>
+        <button class="btn flat enter-3" onclick={setUpProgramsPrefix} disabled={progPrefix.running}
+                title={$tr("An empty prefix, no Adobe apps: install other Windows programs into it. Takes a few minutes.")}>
+          {progPrefix.running ? $tr("Setting up…") : $tr("Set up a prefix for other programs")}</button>
         {#if discovered.length}
-          <div class="setup-found">
-            <div class="setup-found-label">{$tr('Found on this machine:')}</div>
-            {#each discovered as d (d.path)}
-              <button class="found-row" onclick={() => adoptPrefix(d.path, d.name)}>
-                <span class="found-name">{d.name}</span>
-                <span class="found-path">{d.path}</span>
-              </button>
-            {/each}
+          <div class="found enter-3">
+            <div class="caption-heading faint found-label">{$tr("Found on this machine")}</div>
+            <div class="boxed-list">
+              {#each discovered as d (d.path)}
+                <button class="row activatable" onclick={() => adoptPrefix(d.path, d.name)}>
+                  <div class="row-main">
+                    <div class="row-title">{d.name}</div>
+                    <div class="row-sub ellipsis">{d.path}</div>
+                  </div>
+                  <span class="btn sm suggested">{$tr("Use")}</span>
+                </button>
+              {/each}
+            </div>
           </div>
         {/if}
       </section>
     {:else}
-    {#if info?.kind === "programs" && apps.length === 0}
-      <!-- A prefix with no Adobe app (`neutron prefix create` made it, or its apps were removed): the CLI's prefix
-           info says kind "programs". No empty Adobe grid above the Programs; Mud Hut can still add Adobe apps. -->
-      {@const noAdobe = splitPlaceholder($tr('No Adobe apps in this prefix. Install other Windows programs below, or add Adobe apps with {mudhut}.'), 'mudhut')}
-      <div class="programs-note no-adobe">{noAdobe[0]}<button class="linkish" onclick={openMudHut}>Mud Hut</button>{noAdobe[1]}</div>
-    {:else}
-    <section class="grid">
-      <!-- One widget per installed app, tinted to its brand color. -->
-      {#each apps as app (app.id)}
-        <AppCard {app} {prefix} {info} {neutronBusy}
-                 onupdate={(action, row) => openUpdate(prefix, action, row)} onexit={onAppExit}
-                 onremove={(row, version) => (rmReq = { prefix, app: { id: app.id, name: row.name ?? app.name }, row, version })} />
-      {/each}
-      {#if apps.length === 0}
-        <div class="empty-apps">{$tr('No apps detected in this prefix — hit ↻ Refresh.')}</div>
-      {/if}
-    </section>
-    {/if}
-    <!-- The other Windows programs in this prefix, in their own section beneath the Adobe apps (C166). Each card
-         launches and closes its program the way an app's card does. -->
-    <section class="programs">
-      <div class="programs-head">
-        <div class="programs-title">{$tr('Programs')}</div>
-        <button class="ghost" onclick={installProgram} disabled={progInstall.running}>
-          {progInstall.running ? $tr("Installing…") : $tr("Install a program…")}</button>
-      </div>
-      {#if progInstall.running}
-        <div class="programs-note">{$tr("Running {name}. Finish it in its own window; this waits until it is done.", { name: progInstall.name })}</div>
-      {:else if progInstall.err}
-        <div class="banner err">{progInstall.err}</div>
-      {:else if progInstall.msg}
-        <div class="programs-note ok">{progInstall.msg}</div>
-      {/if}
-      {#if dotnetJob.running}
-        <div class="programs-note">{$tr('Adding Microsoft .NET Framework 4.8. This takes a few minutes; keep Collider open.')}</div>
-      {:else if dotnetJob.err}
-        <div class="banner err">{dotnetJob.err}</div>
-      {:else if dotnetJob.msg}
-        <div class="programs-note ok">{dotnetJob.msg}</div>
-      {/if}
-      {#if dotnetNeeded.length && !dotnetJob.running}
-        {@const dotnetNames = dotnetNeeded.length > 3
-          ? $tr('{names} and {n} more', { names: joinComma(dotnetNeeded.slice(0, 2), $locale), n: dotnetNeeded.length - 2 })
-          : joinNames(dotnetNeeded, $tr)}
-        <div class="programs-dotnet">
-          <span>{$tr(dotnetNeeded.length === 1
-                 ? '{name} needs Microsoft .NET Framework 4.8, which Windows has built in. Add it to this prefix: about 120 MB from Microsoft, a few minutes.'
-                 : '{names} need Microsoft .NET Framework 4.8, which Windows has built in. Add it to this prefix: about 120 MB from Microsoft, a few minutes.',
-                 dotnetNeeded.length === 1 ? { name: dotnetNames } : { names: dotnetNames })}</span>
-          <button class="ghost" onclick={addDotnet}>{$tr('Add .NET Framework 4.8')}</button>
-        </div>
-      {/if}
-      {#if programs.length}
-        <div class="grid">
-          {#each programs as app (app.id)}
-            <AppCard {app} {prefix} {info} {neutronBusy} onexit={onAppExit} />
-          {/each}
-        </div>
-      {:else if !progInstall.running}
-        <div class="programs-empty">{$tr('No other programs in this prefix yet.')}</div>
-      {/if}
-    </section>
-    {/if}
-    </div>
-  {:else if view === "plugins"}
-    <header>
-      <div>
-        <div class="title">{$tr('Plugins')}</div>
-        <div class="subtitle">
-          {#if prefixValid}
-            {prefixes.find((p) => p.selected)?.name ?? $tr("Neutron prefix")} · {prefix}
-          {:else}
-            {$tr("No prefix selected")}
+      {#snippet homeExtra()}
+        <div class="bar-end">
+          {#if allPlan.include.length > 1 && !prefixActive(prefix)}
+            <button class="btn sm warning" disabled={neutronBusy}
+                    title={neutronBusy ? $tr("Wait for the Neutron update to finish.") : $tr("Update every app that has a tested update")}
+                    onclick={() => openUpdate(prefix, "all")}>{$tr("Update all ({n})", { n: allPlan.include.length })}</button>
           {/if}
+          <button class="btn sm flat" onclick={refresh} disabled={refreshing} title={$tr("Check the prefix and its apps again")}>
+            <svg class="icon" class:spin={refreshing} viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v2.5h-2.5" /></svg>
+            {$tr("Refresh")}</button>
         </div>
-      </div>
-    </header>
-    <div class="scroll">
-      {#if prefixValid}
-        {#key prefix}<PluginsPanel {prefix} />{/key}
-      {:else}
-        <div class="banner">{$tr('Select a prefix on the Prefixes tab first.')}</div>
-      {/if}
-    </div>
-  {:else if view === "prefixes"}
-    <header>
-      <div>
-        <div class="title">{$tr('Prefixes')}</div>
-        <div class="subtitle">
-          {$tr('Every prefix Collider knows about. The selected one is what the Apps tab launches into.')}
-        </div>
-      </div>
-      <button class="ghost" onclick={chooseExistingPrefix}>{$tr('+ Add existing…')}</button>
-    </header>
+      {/snippet}
+      {@render prefixBar(homeExtra)}
+      <div class="clamp">
+        {#if error}
+          <div class="banner err"><span>{error}</span></div>
+        {/if}
 
-    <div class="scroll">
-    {#if prefixMsg}
-      <div class="banner">{prefixMsg}</div>
+        <!-- One card per installed Adobe app, tinted to its brand colour. -->
+        <section class="group enter-1">
+          <div class="group-head">
+            <div><div class="group-title">{$tr("Adobe apps")}</div></div>
+            <button class="btn sm" onclick={openMudHut}>{$tr("Install with Mud Hut…")}</button>
+          </div>
+          {#if apps.length}
+            <div class="stack">
+              {#each apps as app (app.id)}
+                <AppCard {app} {prefix} {info} {neutronBusy}
+                         onupdate={(action, row) => openUpdate(prefix, action, row)} onexit={onAppExit}
+                         onremove={(row, version) => (rmReq = { prefix, app: { id: app.id, name: row.name ?? app.name }, row, version })} />
+              {/each}
+            </div>
+          {:else}
+            <!-- A prefix with no Adobe app (`neutron prefix create` made it, or its apps were removed). -->
+            <div class="boxed-list"><div class="row"><div class="row-main">
+              <div class="row-sub">{$tr("No Adobe apps in this prefix.")}{#if info?.kind === "programs"} {$tr("It is set up for other Windows programs.")}{/if} {$tr("Install them with Mud Hut: from Adobe, an offline package or .iso, or a Windows install.")}</div>
+            </div></div></div>
+          {/if}
+        </section>
+
+        <!-- The other Windows programs in this prefix, in their own section beneath the Adobe apps (C166). Each
+             card launches and closes its program the way an app's card does. -->
+        <section class="group enter-3">
+          <div class="group-head">
+            <div>
+              <div class="group-title">{$tr("Programs")}</div>
+              <div class="group-desc">{$tr("Other Windows programs in this prefix.")}</div>
+            </div>
+            <button class="btn sm" onclick={installProgram} disabled={progInstall.running}>
+              {progInstall.running ? $tr("Installing…") : $tr("Install a program…")}</button>
+          </div>
+          {#if progInstall.running}
+            <div class="banner"><span class="spinner"></span><span>{$tr("Running {name}. Finish it in its own window; this waits until it is done.", { name: progInstall.name })}</span></div>
+          {:else if progInstall.err}
+            <div class="banner err"><span>{progInstall.err}</span></div>
+          {:else if progInstall.msg}
+            <div class="banner ok"><span>{progInstall.msg}</span></div>
+          {/if}
+          {#if dotnetJob.running}
+            <div class="banner"><span class="spinner"></span><span>{$tr("Adding Microsoft .NET Framework 4.8. This takes a few minutes; keep Collider open.")}</span></div>
+          {:else if dotnetJob.err}
+            <div class="banner err"><span>{dotnetJob.err}</span></div>
+          {:else if dotnetJob.msg}
+            <div class="banner ok"><span>{dotnetJob.msg}</span></div>
+          {/if}
+          {#if dotnetNeeded.length && !dotnetJob.running}
+            {@const dotnetNames = dotnetNeeded.length > 3
+              ? $tr("{names} and {n} more", { names: joinComma(dotnetNeeded.slice(0, 2), $locale), n: dotnetNeeded.length - 2 })
+              : joinNames(dotnetNeeded, $tr)}
+            <div class="banner warn">
+              <span>{$tr(dotnetNeeded.length === 1
+                ? "{name} needs Microsoft .NET Framework 4.8, which Windows has built in. Add it to this prefix: about 120 MB from Microsoft, a few minutes."
+                : "{names} need Microsoft .NET Framework 4.8, which Windows has built in. Add it to this prefix: about 120 MB from Microsoft, a few minutes.",
+                dotnetNeeded.length === 1 ? { name: dotnetNames } : { names: dotnetNames })}</span>
+              <button class="btn sm" onclick={addDotnet}>{$tr("Add .NET Framework 4.8")}</button>
+            </div>
+          {/if}
+          {#if programs.length}
+            <div class="stack">
+              {#each programs as app (app.id)}
+                <AppCard {app} {prefix} {info} {neutronBusy} onexit={onAppExit} />
+              {/each}
+            </div>
+          {:else if !progInstall.running}
+            <div class="boxed-list"><div class="row"><div class="row-sub">{$tr("No other programs in this prefix yet.")}</div></div></div>
+          {/if}
+        </section>
+      </div>
     {/if}
 
-    <section class="plist">
+  {:else if view === "plugins"}
+    {#if prefixValid}
+      {@render prefixBar()}
+      {#key prefix}<PluginsPanel {prefix} />{/key}
+    {:else}
+      <section class="status-page">
+        <div class="app-mark enter" aria-hidden="true"></div>
+        <div class="title-2">{$tr("No prefix selected")}</div>
+        <div class="body">{$tr("Select a prefix on the Prefixes page first.")}</div>
+        <div class="button-row"><button class="btn pill" onclick={openPrefixes}>{$tr("Prefixes")}</button></div>
+      </section>
+    {/if}
+
+  {:else if view === "prefixes"}
+    <div class="clamp wide">
+      <section class="group">
+        <div class="group-head">
+          <div>
+            <div class="title-2">{$tr("Prefixes")}</div>
+            <div class="group-desc">{$tr("Every prefix Collider knows about. The one in use is what Home launches into.")}</div>
+          </div>
+          <button class="btn" onclick={chooseExistingPrefix}>{$tr("Add existing…")}</button>
+        </div>
+        {#if prefixMsg}
+          <div class="banner"><span>{prefixMsg}</span></div>
+        {/if}
+      </section>
+
       {#each prefixes as p (p.path)}
         {@const sm = summaryFor(p.path)}
         {@const plock = prefixActive(p.path) ? waitSentence(prefixActive(p.path), upd.prefixes[p.path], $tr) : null}
-        <div class="prow" class:sel={p.selected} class:bad={!p.valid}>
-          <div class="pmain">
-            {#if renaming === p.path}
-              <!-- svelte-ignore a11y_autofocus -->
-              <input class="pname-edit" bind:value={renameText} autofocus
-                     onblur={commitRename}
-                     onkeydown={(e) => { if (e.key === "Enter") commitRename();
-                                         if (e.key === "Escape") renaming = null; }} />
-            {:else}
-              <div class="pname">
-                {p.name}
-                {#if p.selected}<span class="pill ok">{$tr('in use')}</span>{/if}
-                {#if !p.valid}<span class="pill bad">{$tr('missing')}</span>{/if}
-              </div>
-            {/if}
-            <div class="ppath">{p.path}</div>
-            {#if provisioning === p.path}
-              <div class="prov">
-                <div class="prov-bar"><div class="prov-fill" style="width: {provProgress.pct}%"></div></div>
-                <div class="prov-msg">{provProgress.pct}% · {provProgress.msg}</div>
-              </div>
-            {/if}
-            <div class="papps">
-              {#if p.apps.length}{p.apps.length === 1 ? $tr("1 app") : $tr("{n} apps", { n: p.apps.length })} ·
-                {p.apps.join(", ")}
-              {:else}{$tr("no Adobe apps detected")}{/if}
-            </div>
-            {#if p.valid}
-              <div class="pfonts" title={fontsTitle(fonts[p.path])}>
-                <span class="dot {fonts[p.path] ? fontsDot(fonts[p.path]) : ''}"></span>
-                <span class="pfonts-label">{$tr('Fonts')}</span>
-                <span class="pfonts-msg">
-                  {#if fonts[p.path] === undefined}{$tr("checking…")}
-                  {:else if fonts[p.path] === null}{$tr('could not check — see the Neutron CLI (`neutron fonts check`)')}
-                  {:else}{fonts[p.path].summary}{/if}
-                </span>
-              </div>
-              {#if upd.supported}
-                <div class="pfonts">
-                  <span class="dot {sm.dot}"></span>
-                  <span class="pfonts-label">{$tr('Updates')}</span>
-                  <span class="pfonts-msg">{sm.text}</span>
+        <section class="boxed-list prefix" class:sel={p.selected} class:bad={!p.valid}>
+          <div class="row">
+            <div class="row-main">
+              {#if renaming === p.path}
+                <!-- svelte-ignore a11y_autofocus -->
+                <input class="entry pname-edit" bind:value={renameText} autofocus
+                       onblur={commitRename}
+                       onkeydown={(e) => { if (e.key === "Enter") commitRename();
+                                           if (e.key === "Escape") renaming = null; }} />
+              {:else}
+                <div class="row-title pname">
+                  <span class="title-4">{p.name}</span>
+                  {#if p.selected}<span class="tag accent">{$tr("in use")}</span>{/if}
+                  {#if !p.valid}<span class="tag bad">{$tr("missing")}</span>{/if}
                 </div>
               {/if}
+              <div class="row-sub ellipsis selectable">{p.path}</div>
+            </div>
+            {#if !p.selected && p.valid}
+              <button class="btn suggested pill sm-pill" onclick={() => useprefix(p.path)}>{$tr("Use")}</button>
             {/if}
           </div>
-          <div class="pacts">
-            {#if !p.selected && p.valid}
-              <button class="primary sm" onclick={() => useprefix(p.path)}>{$tr('Use')}</button>
+          {#if provisioning === p.path}
+            <div class="row vertical">
+              <div class="progress"><div style="width: {provProgress.pct}%"></div></div>
+              <div class="caption dim ellipsis-line">{provProgress.pct}% · {provProgress.msg}</div>
+            </div>
+          {/if}
+          <div class="row info-row">
+            <span class="info-k caption-heading faint">{$tr("Apps")}</span>
+            <span class="info-v">{#if p.apps.length}{joinComma(p.apps, $locale)}{:else}<span class="dim">{$tr("no Adobe apps detected")}</span>{/if}</span>
+          </div>
+          {#if p.valid}
+            <div class="row info-row" title={fontsTitle(fonts[p.path])}>
+              <span class="info-k caption-heading faint">{$tr("Fonts")}</span>
+              <span class="dot {fonts[p.path] ? fontsDot(fonts[p.path]) : ''}"></span>
+              <span class="info-v">
+                {#if fonts[p.path] === undefined}{$tr("checking…")}
+                {:else if fonts[p.path] === null}{$tr("could not check — see the Neutron CLI (`neutron fonts check`)")}
+                {:else}{fonts[p.path].summary}{/if}
+              </span>
+            </div>
+            {#if upd.supported}
+              <div class="row info-row">
+                <span class="info-k caption-heading faint">{$tr("Updates")}</span>
+                <span class="dot {sm.dot}"></span>
+                <span class="info-v">{sm.text}</span>
+              </div>
             {/if}
-            <button class="ghost sm" onclick={() => startRename(p)}>{$tr('Rename')}</button>
+          {/if}
+          <div class="row actions">
+            <button class="btn flat sm" onclick={() => startRename(p)}>{$tr("Rename")}</button>
             {#if p.valid && upd.supported && sm.action}
-              <button class="ghost sm" disabled={neutronBusy && sm.action.kind !== "view"}
+              <button class="btn flat sm accent" disabled={neutronBusy && sm.action.kind !== "view"}
                       title={neutronBusy ? $tr("Wait for the Neutron update to finish.") : ""}
                       onclick={() => onSummaryAction(p.path, sm.action)}>
                 {sm.action.kind === "all" ? $tr("Update all") : sm.action.kind === "update" ? $tr("Update")
                   : sm.action.kind === "finish" ? $tr("Finish update") : $tr("View updates")}
               </button>
             {/if}
-            <button class="ghost sm" disabled={provisioning !== null || !p.valid || !!plock}
+            <button class="btn flat sm" disabled={provisioning !== null || !p.valid || !!plock}
                     title={plock ?? $tr("Run the Neutron provisioning recipe (wineboot, registry, fonts, DXVK). Takes a few minutes.")}
                     onclick={() => runProvision(p.path)}>
               {provisioning === p.path ? $tr("Provisioning…") : $tr("Provision")}
             </button>
             {#if p.valid && fonts[p.path] && fonts[p.path].status !== "good"}
-              <button class="ghost sm" disabled={repairingFonts !== null || provisioning !== null || !!plock
+              <button class="btn flat sm" disabled={repairingFonts !== null || provisioning !== null || !!plock
                                                  || (fonts[p.path].apps_running?.length ?? 0) > 0}
                       title={(fonts[p.path].apps_running?.length ?? 0) > 0
                                ? $tr('Close {apps} first — apps read fonts at startup', { apps: joinComma(fonts[p.path].apps_running, $locale) })
@@ -1301,397 +1389,482 @@
                 {repairingFonts === p.path ? $tr("Repairing…") : $tr("Repair fonts")}
               </button>
             {:else if p.valid}
-              <button class="ghost sm" disabled={repairingFonts !== null || provisioning !== null}
-                      title={$tr('Re-run the font verification for this prefix (read-only)')}
-                      onclick={() => recheckFonts(p.path)}>{$tr('Check fonts')}</button>
+              <button class="btn flat sm" disabled={repairingFonts !== null || provisioning !== null}
+                      title={$tr("Re-run the font verification for this prefix (read-only)")}
+                      onclick={() => recheckFonts(p.path)}>{$tr("Check fonts")}</button>
             {/if}
             {#if p.valid}
-              <button class="ghost sm" disabled={!!plock || trashing !== null}
+              <button class="btn flat sm" disabled={!!plock || trashing !== null}
                       title={plock ?? $tr("Wine's own settings for this prefix (winecfg)")}
-                      onclick={() => prefixTool(p.path, "winecfg")}>{$tr('Wine configuration')}</button>
-              <button class="ghost sm" disabled={!!plock || trashing !== null}
+                      onclick={() => prefixTool(p.path, "winecfg")}>{$tr("Wine configuration")}</button>
+              <button class="btn flat sm" disabled={!!plock || trashing !== null}
                       title={plock ?? $tr("Wine's registry editor for this prefix (regedit)")}
-                      onclick={() => prefixTool(p.path, "regedit")}>{$tr('Registry editor')}</button>
+                      onclick={() => prefixTool(p.path, "regedit")}>{$tr("Registry editor")}</button>
             {/if}
-            <button class="ghost sm danger" onclick={() => forgetPrefix(p.path)}
-                    title={$tr('Remove from this list. Does NOT delete the prefix on disk.')}>{$tr('Forget')}</button>
+            <span class="grow"></span>
+            <button class="btn flat sm danger" onclick={() => forgetPrefix(p.path)}
+                    title={$tr("Remove from this list. Does NOT delete the prefix on disk.")}>{$tr("Forget")}</button>
             {#if p.valid}
-              <button class="ghost sm danger" disabled={provisioning !== null || trashing !== null || !!plock}
+              <button class="btn flat sm danger" disabled={provisioning !== null || trashing !== null || !!plock}
                       title={plock ?? $tr("Move this prefix and everything in it to the trash")}
                       onclick={() => (confirmTrash = p)}>{trashing === p.path ? $tr("Removing…") : $tr("Remove")}</button>
             {/if}
           </div>
-        </div>
+        </section>
       {/each}
 
       {#if prefixes.length === 0}
-        <div class="empty-apps">{$tr('No prefixes registered yet.')}</div>
+        <div class="boxed-list"><div class="row"><div class="row-sub">{$tr("No prefixes registered yet.")}</div></div></div>
       {/if}
 
       {#if discovered.length}
-        <div class="disc">
-          <div class="disc-label">{$tr('Found on this machine, not yet added')}</div>
-          {#each discovered as d (d.path)}
-            <div class="prow ghost-row">
-              <div class="pmain">
-                <div class="pname">{d.name}</div>
-                <div class="ppath">{d.path}</div>
+        <section class="group">
+          <div class="group-head"><div><div class="group-title">{$tr("Found on this machine, not yet added")}</div></div></div>
+          <div class="boxed-list">
+            {#each discovered as d (d.path)}
+              <div class="row">
+                <div class="row-main">
+                  <div class="row-title">{d.name}</div>
+                  <div class="row-sub ellipsis">{d.path}</div>
+                </div>
+                <button class="btn sm suggested" onclick={() => adoptPrefix(d.path, d.name)}>{$tr("Add")}</button>
               </div>
-              <div class="pacts">
-                <button class="primary sm" onclick={() => adoptPrefix(d.path, d.name)}>{$tr('Add')}</button>
-              </div>
-            </div>
-          {/each}
-        </div>
+            {/each}
+          </div>
+        </section>
       {/if}
-    </section>
     </div>
+
   {:else if view === "mudhut"}
-    <header>
-      <div>
-        <div class="title">Mud Hut</div>
-        <div class="subtitle">
-          {#if mhMethod === null}{$tr('Install Adobe apps · choose how to install')}
-          {:else if mhMethod === "updates"}{$tr('Update installed apps')}
-          {:else if mhMethod === "download"}{$tr('Download from Adobe')}
-          {:else if mhMethod === "windows"}{$tr('Copy from a Windows install')}
-          {:else}{$tr('Install from an offline package')}{/if}
-        </div>
-      </div>
-    </header>
-    <div class="scroll">
+    <div class="clamp">
       {#if mhMethod === null}
         <!-- Method picker. None of the three needs an Adobe sign-in. -->
-        <section class="mh-methods">
-          <button class="method-card" onclick={() => (mhMethod = "windows")}>
-            <div class="method-h">{$tr('Copy from an existing Windows install')}</div>
-            <div class="method-d">{$tr('Point Mud Hut at a licensed Windows Adobe install and copy it in.')} <b>{$tr('No Adobe sign-in needed.')}</b></div>
-          </button>
-          <button class="method-card" onclick={() => (mhMethod = "offline")}>
-            <div class="method-h">{$tr('Install from an offline package')}</div>
-            <div class="method-d">{$tr('Use a pre-downloaded Adobe offline installer / package.')} <b>{$tr('No Adobe sign-in needed.')}</b></div>
-          </button>
-          <button class="method-card" onclick={() => { mhMethod = "download"; loadCatalog(); }}>
-            <div class="method-h">{$tr('Download from Adobe')}</div>
-            <div class="method-d">{$tr('Fetch genuine app files straight from Adobe.')} <b>{$tr('No sign-in to install')}</b>{$tr(' — you sign in inside the app, the same as on Windows.')}</div>
-          </button>
-          <button class="method-card" onclick={openUpdates}>
-            <div class="method-h">{$tr('Update installed apps')}{readyN ? ` (${readyN})` : ""}</div>
-            <div class="method-d">{$tr('See which of your Adobe apps have newer versions, and update them.')} <b>{$tr('Nothing updates until you choose to.')}</b></div>
-          </button>
+        <section class="status-page mh-head">
+          <div class="app-mark enter" aria-hidden="true"></div>
+          <div class="title-1 enter-1">{$tr("Install Adobe apps")}</div>
+          <div class="body enter-1">{$tr("Mud Hut installs the Adobe apps from genuine Adobe files. None of these needs an Adobe sign-in to install.")}</div>
         </section>
+        <div class="boxed-list enter-2">
+          <button class="row activatable method" onclick={() => { mhMethod = "download"; loadCatalog(); }}>
+            <svg class="m-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14" /></svg>
+            <div class="row-main">
+              <div class="row-title">{$tr("Download from Adobe")}</div>
+              <div class="row-sub">{$tr("Fetch genuine app files straight from Adobe.")} <b>{$tr("No sign-in to install")}</b>{$tr(" — you sign in inside the app, the same as on Windows.")}</div>
+            </div>
+            <svg class="chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+          </button>
+          <button class="row activatable method" onclick={() => (mhMethod = "offline")}>
+            <svg class="m-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="2" /></svg>
+            <div class="row-main">
+              <div class="row-title">{$tr("Install from an offline package")}</div>
+              <div class="row-sub">{$tr("Use a pre-downloaded Adobe offline installer / package, or an .iso.")} <b>{$tr("No Adobe sign-in needed.")}</b></div>
+            </div>
+            <svg class="chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+          </button>
+          <button class="row activatable method" onclick={() => (mhMethod = "windows")}>
+            <svg class="m-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="11" rx="1.5" /><path d="M9 19h6" /></svg>
+            <div class="row-main">
+              <div class="row-title">{$tr("Copy from an existing Windows install")}</div>
+              <div class="row-sub">{$tr("Point Mud Hut at a licensed Windows Adobe install and copy it in.")} <b>{$tr("No Adobe sign-in needed.")}</b></div>
+            </div>
+            <svg class="chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+          </button>
+        </div>
+        <div class="boxed-list enter-3">
+          <button class="row activatable method" onclick={openUpdates}>
+            <svg class="m-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12a7 7 0 1 1-2.1-5M19 5v3.5h-3.5" /></svg>
+            <div class="row-main">
+              <div class="row-title">{$tr("Update installed apps")}</div>
+              <div class="row-sub">{$tr("See which of your Adobe apps have newer versions, and update them.")} <b>{$tr("Nothing updates until you choose to.")}</b></div>
+            </div>
+            {#if readyN}<span class="count">{readyN}</span>{/if}
+            <svg class="chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+          </button>
+        </div>
+
       {:else if mhMethod === "updates"}
         <!-- Mud Hut's check, prefix by prefix. Every fact and sentence here is Mud Hut's
              (`mudhut check-updates`); the buttons open the one update dialog. -->
-        <section class="mudhut">
-          <button class="link-back" onclick={backToMethods}>{$tr('← Back to install options')}</button>
-          <div class="updv">
-            <div class="updv-head">
+        <button class="btn flat back" onclick={backToMethods}>
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5" /></svg>{$tr("Install options")}</button>
+        <section class="group">
+          <div class="group-head">
+            <div>
+              <div class="title-2">{$tr("Update installed apps")}</div>
               {#if !upd.supported}
-                <div class="updv-quiet">{upd.unsupported === "missing"
+                <div class="group-desc">{upd.unsupported === "missing"
                   ? $tr("Set up Neutron to get Adobe update checks.")
                   : $tr("Update Neutron to get Adobe update checks.")}</div>
               {:else}
-                <div class="updv-quiet">
-                  {#if upd.refreshing}{$tr('Checking with Adobe…')}
-                  {:else if upd.lastReachedAt}{$tr('Last checked {when}', { when: when(upd.lastReachedAt) })}
-                  {:else}{$tr('Not checked with Adobe yet')}{/if}
+                <div class="group-desc">
+                  {#if upd.refreshing}{$tr("Checking with Adobe…")}
+                  {:else if upd.lastReachedAt}{$tr("Last checked {when}", { when: when(upd.lastReachedAt) })}
+                  {:else}{$tr("Not checked with Adobe yet")}{/if}
                 </div>
-                <button class="ghost sm" disabled={upd.refreshing || !validPrefixPaths().length}
-                        onclick={() => checkNow(validPrefixPaths())}>{$tr('Check now')}</button>
               {/if}
             </div>
-            {#if upd.supported && upd.lastNetwork && !upd.lastNetwork.online}
-              <div class="updv-quiet">{upd.lastNetwork.feed_error ?? $tr("Couldn't reach Adobe.")} {$tr('This shows what Mud Hut last knew.')}</div>
-            {/if}
-            {#if upd.supported && upd.failed}
-              <div class="updv-quiet">{$tr('Update check failed: {error}', { error: upd.failed })}</div>
-            {/if}
-
             {#if upd.supported}
-              {#each prefixes.filter((x) => x.valid) as p (p.path)}
-                {@const ps = upd.prefixes[p.path]}
-                {@const act = prefixActive(p.path)}
-                {@const plan = updateAllPlan(ps?.apps)}
-                {@const lock = lockFor(p.path)}
-                <div class="updv-prefix">
-                  <div class="updv-pname">{p.name} <span class="updv-ppath">{p.path}</span></div>
-                  {#if !ps}
-                    <div class="updv-quiet">{$tr('Not checked yet')}</div>
-                  {:else if ps.ok === false}
-                    <div class="updv-quiet">{prefixError(ps, $tr)}</div>
-                  {:else}
-                    {#if act && !act.ours}
-                      <div class="updv-quiet">
-                        {$tr('An update is running')}{act.startedAt ? $tr(' (started {when})', { when: when(act.startedAt) }) : ""}{$tr('. Collider follows it until it finishes.')}
-                        {#if act.log}{$tr('Log:')} <span class="sel">{act.log}</span>{/if}
-                      </div>
-                    {/if}
-                    {#each ps.apps ?? [] as row (rowKey(row))}
-                      {@const cv = cardView({ row, id: row.id, name: row.name, pstate: ps, job: upd.jobs[p.path],
-                                               outcome: outcomeFor(p.path, row.id, row), neutronBusy }, $tr)}
-                      <div class="updv-row">
-                        <div class="updv-main">
-                          <div class="updv-name">{row.name} <span class="updv-ver">{installedLabel(row)}</span>
-                            {#if cv.outcomePill}<span class="updv-pill {cv.outcomePill.cls}">{cv.outcomePill.text}</span>{/if}
-                          </div>
-                          {#if cv.progress}
-                            <div class="prov">
-                              <div class="prov-bar"><div class="prov-fill" style="width: {cv.progress.pct ?? 100}%"></div></div>
-                              <div class="prov-msg">{cv.progress.pct !== null ? `${cv.progress.pct}% · ` : ""}{cv.progress.text}</div>
-                            </div>
-                          {:else}
-                            <div class="updv-status">{rowStatus(row)}</div>
-                            {#each rowExtras(row) as x}
-                              <div class="updv-status muted">{x.text}</div>
-                            {/each}
-                          {/if}
-                          {#if cv.button?.reason && row.update?.can_update === false}
-                            <div class="updv-note">{cv.button.reason}</div>
-                          {/if}
-                          {#if cv.note}<div class="updv-note {cv.noteCls}">{cv.note}</div>{/if}
-                          {#if cv.log}<div class="updv-note">{$tr('Log:')} <span class="sel">{cv.log}</span></div>{/if}
-                        </div>
-                        <div class="updv-acts">
-                          {#if cv.button}
-                            <button class="ghost sm" disabled={cv.button.disabled} title={cv.button.reason ?? ""}
-                                    onclick={() => openUpdate(p.path, cv.button.action, row)}>{cv.button.label}</button>
-                          {/if}
-                          {#if !cv.progress}
-                            {#each rowExtras(row) as x}
-                              {#if x.label}
-                                <button class="ghost sm" disabled={!!lock} title={lock ?? ""}
-                                        onclick={() => openUpdate(p.path, x.action, row)}>{x.label}</button>
-                              {/if}
-                            {/each}
-                          {/if}
-                        </div>
-                      </div>
-                    {/each}
-                    {#if !(ps.apps ?? []).length}
-                      <div class="updv-quiet">{$tr('No Adobe apps that Mud Hut can update were found here.')}</div>
-                    {/if}
-                    {#if plan.include.length > 1 && !act}
-                      <div class="updv-all">
-                        <button class="primary sm" disabled={!!lock} title={lock ?? ""}
-                                onclick={() => openUpdate(p.path, "all")}>{$tr("Update all in {name} ({n})", { name: p.name, n: plan.include.length })}</button>
-                      </div>
-                    {/if}
-                  {/if}
-                </div>
-              {/each}
-              {#if !prefixes.some((x) => x.valid)}
-                <div class="updv-quiet">{$tr('No prefixes yet. Install an app first.')}</div>
-              {/if}
+              <button class="btn" disabled={upd.refreshing || !validPrefixPaths().length}
+                      onclick={() => checkNow(validPrefixPaths())}>{$tr("Check now")}</button>
             {/if}
           </div>
+          {#if upd.supported && upd.lastNetwork && !upd.lastNetwork.online}
+            <div class="banner warn"><span>{upd.lastNetwork.feed_error ?? $tr("Couldn't reach Adobe.")} {$tr("This shows what Mud Hut last knew.")}</span></div>
+          {/if}
+          {#if upd.supported && upd.failed}
+            <div class="banner err"><span>{$tr("Update check failed: {error}", { error: upd.failed })}</span></div>
+          {/if}
         </section>
-      {:else}
-        <!-- download / windows / offline — the install phases (progress / done /
-             error) are shared; only the pick step differs per method.
-             No sign-in here: downloads come from Adobe's public servers, and
-             windows/offline install from local files. You sign in inside the app,
-             the same as on Windows. -->
-        <section class="mudhut">
-          <button class="link-back" onclick={backToMethods}>{$tr('← Back to install options')}</button>
-          {#if mhInstall.phase === "installing"}
-            <div class="signin-card">
-              <div class="signin-h">{$tr("Installing {name}…", { name: mhInstall.name })}</div>
-              <div class="install-stage">{mhInstall.stage || $tr("starting")}</div>
-              <div class="progress"><div class="bar" style="width: {mhInstall.pct}%"></div></div>
-              <!-- Waiting for apps to close: Mud Hut's sentence names them, so it is shown whole. -->
-              <div class="install-msg" class:install-wait={mhInstall.stage === "waiting"}>{mhInstall.msg}</div>
-              {#if mhInstall.detail}<div class="install-msg">{mhInstall.detail}</div>{/if}
-              <div class="signin-d">
-                {#if mhMethod === "download"}{$tr('Downloading + installing genuine {name} from Adobe.', { name: mhInstall.name })}
-                {:else if mhMethod === "windows"}{$tr('Copying {name} from your Windows install and provisioning the prefix.', { name: mhInstall.name })}
-                {:else}{$tr('Installing {name} from the offline package.', { name: mhInstall.name })}{/if}
-                {$tr('This takes a while — safe to leave running.')}
+
+        {#if upd.supported}
+          {#each prefixes.filter((x) => x.valid) as p (p.path)}
+            {@const ps = upd.prefixes[p.path]}
+            {@const act = prefixActive(p.path)}
+            {@const plan = updateAllPlan(ps?.apps)}
+            {@const lock = lockFor(p.path)}
+            <section class="group">
+              <div class="group-head">
+                <div>
+                  <div class="group-title">{p.name}</div>
+                  <div class="group-desc ellipsis-line">{p.path}</div>
+                </div>
+                {#if ps && ps.ok !== false && plan.include.length > 1 && !act}
+                  <button class="btn sm suggested" disabled={!!lock} title={lock ?? ""}
+                          onclick={() => openUpdate(p.path, "all")}>{$tr("Update all ({n})", { n: plan.include.length })}</button>
+                {/if}
               </div>
+              <div class="boxed-list">
+                {#if !ps}
+                  <div class="row"><div class="row-sub">{$tr("Not checked yet")}</div></div>
+                {:else if ps.ok === false}
+                  <div class="row"><div class="row-sub">{prefixError(ps, $tr)}</div></div>
+                {:else}
+                  {#if act && !act.ours}
+                    <div class="row"><div class="row-sub">
+                      {$tr("An update is running")}{act.startedAt ? $tr(" (started {when})", { when: when(act.startedAt) }) : ""}{$tr(". Collider follows it until it finishes.")}
+                      {#if act.log}{$tr("Log:")} <span class="selectable">{act.log}</span>{/if}
+                    </div></div>
+                  {/if}
+                  {#each ps.apps as row (rowKey(row))}
+                    {@const cv = cardView({ row, id: row.id, name: row.name, pstate: ps, job: upd.jobs[p.path],
+                                             outcome: outcomeFor(p.path, row.id, row), neutronBusy }, $tr)}
+                    <div class="row upd-row">
+                      <div class="row-main">
+                        <div class="row-title">{row.name} <span class="dim upd-ver">{installedLabel(row)}</span>
+                          {#if cv.outcomePill}<span class="tag {cv.outcomePill.cls}">{cv.outcomePill.text}</span>{/if}
+                        </div>
+                        {#if cv.progress}
+                          <div class="prog-block left">
+                            <div class="progress"><div class:indet={cv.progress.pct === null} style="width: {cv.progress.pct ?? 100}%"></div></div>
+                            <div class="caption dim ellipsis-line">{cv.progress.pct !== null ? `${cv.progress.pct}% · ` : ""}{cv.progress.text}</div>
+                          </div>
+                        {:else}
+                          <div class="row-sub">{rowStatus(row)}</div>
+                          {#each rowExtras(row) as x}
+                            <div class="row-sub faint">{x.text}</div>
+                          {/each}
+                        {/if}
+                        {#if cv.button?.reason && row.update?.can_update === false}
+                          <div class="row-sub">{cv.button.reason}</div>
+                        {/if}
+                        {#if cv.note}<div class="row-sub {cv.noteCls === 'warn' ? 't-warning' : cv.noteCls === 'bad' ? 't-error' : ''}">{cv.note}</div>{/if}
+                        {#if cv.log}<div class="row-sub">{$tr("Log:")} <span class="selectable">{cv.log}</span></div>{/if}
+                      </div>
+                      <div class="upd-acts">
+                        {#if cv.button}
+                          <button class="btn sm" disabled={cv.button.disabled} title={cv.button.reason ?? ""}
+                                  onclick={() => openUpdate(p.path, cv.button.action, row)}>{cv.button.label}</button>
+                        {/if}
+                        {#if !cv.progress}
+                          {#each rowExtras(row) as x}
+                            {#if x.label}
+                              <button class="btn sm flat" disabled={!!lock} title={lock ?? ""}
+                                      onclick={() => openUpdate(p.path, x.action, row)}>{x.label}</button>
+                            {/if}
+                          {/each}
+                        {/if}
+                      </div>
+                    </div>
+                  {/each}
+                  {#if !(ps.apps ?? []).length}
+                    <div class="row"><div class="row-sub">{$tr("No Adobe apps that Mud Hut can update were found here.")}</div></div>
+                  {/if}
+                {/if}
+              </div>
+            </section>
+          {/each}
+          {#if !prefixes.some((x) => x.valid)}
+            <div class="boxed-list"><div class="row"><div class="row-sub">{$tr("No prefixes yet. Install an app first.")}</div></div></div>
+          {/if}
+        {/if}
+
+      {:else}
+        <!-- download / windows / offline — the install phases (progress / done / error) are shared; only the
+             pick step differs per method. No sign-in here: downloads come from Adobe's public servers, and
+             windows/offline install from local files. You sign in inside the app, the same as on Windows. -->
+        {#if mhInstall.phase !== "installing"}
+          <button class="btn flat back" onclick={backToMethods}>
+            <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5" /></svg>{$tr("Install options")}</button>
+        {/if}
+        {#if mhInstall.phase === "installing"}
+          <section class="status-page">
+            <div class="big-glyph pulse-soft">{sapBadge(mhCatalog.find((a) => a.id === mhInstall.app) ?? mhScan.apps.find((a) => a.id === mhInstall.app) ?? { name: mhInstall.name })}</div>
+            <div class="title-2">{$tr("Installing {name}…", { name: mhInstall.name })}</div>
+            <div class="run-stage">{mhInstall.stage || $tr("starting")}</div>
+            <div class="prog-block">
+              <div class="progress"><div style="width: {mhInstall.pct}%"></div></div>
+              <div class="title-3">{Math.round(mhInstall.pct)}%</div>
             </div>
-          {:else if mhInstall.phase === "done"}
-            <div class="signin-card">
-              <div class="signin-h">✓ {$tr("{name} installed", { name: mhInstall.name })}</div>
-              <div class="signin-d">{$tr('Installed into')} {mhTarget}{$tr('. It now appears in')} <b>{$tr('Apps')}</b>{$tr(' — launch it there and sign in inside the app, the same as on Windows.')}</div>
-              {#if mhInstall.note}<div class="signin-d warn">{mhInstall.note}</div>{/if}
-              <button class="primary" onclick={() => { view = "apps"; }}>{$tr('Go to Apps')}</button>
-              <button class="ghost" onclick={resetInstall}>{$tr('Install another')}</button>
+            <!-- Waiting for apps to close: Mud Hut's sentence names them, so it is shown whole. -->
+            <div class="caption" class:ellipsis-line={mhInstall.stage !== "waiting"} class:t-warning={mhInstall.stage === "waiting"}
+                 class:dim={mhInstall.stage !== "waiting"}>{mhInstall.msg}</div>
+            {#if mhInstall.detail}<div class="caption dim">{mhInstall.detail}</div>{/if}
+            <div class="body">
+              {#if mhMethod === "download"}{$tr("Downloading + installing genuine {name} from Adobe.", { name: mhInstall.name })}
+              {:else if mhMethod === "windows"}{$tr("Copying {name} from your Windows install and provisioning the prefix.", { name: mhInstall.name })}
+              {:else}{$tr("Installing {name} from the offline package.", { name: mhInstall.name })}{/if}
+              {$tr("This takes a while — safe to leave running.")}
             </div>
-          {:else if mhInstall.phase === "error"}
-            <div class="signin-card">
-              <div class="banner err">{mhInstall.error}</div>
-              <button class="primary" onclick={resetInstall}>{$tr('Back to apps')}</button>
+          </section>
+        {:else if mhInstall.phase === "done"}
+          <section class="status-page">
+            <div class="done-mark enter">✓</div>
+            <div class="title-1 enter-1">{$tr("{name} installed", { name: mhInstall.name })}</div>
+            <div class="body enter-1">{$tr("Installed into")} <code>{mhTarget}</code>{$tr(". Launch it from Home and sign in inside the app, the same as on Windows.")}</div>
+            {#if mhInstall.note}<div class="banner warn"><span>{mhInstall.note}</span></div>{/if}
+            <div class="button-row enter-2">
+              <button class="btn pill suggested" onclick={() => { view = "apps"; }}>{$tr("Go to Home")}</button>
+              <button class="btn pill" onclick={resetInstall}>{$tr("Install another")}</button>
             </div>
-          {:else if mhPlanning}
-            <div class="signin-card">
-              <div class="signin-h">{$tr("Install {name}", { name: mhPlanning.name })}</div>
-              <div class="signin-d">{$tr('Checking which versions Adobe offers…')}</div>
-              <button class="ghost" onclick={() => (mhPlanning = null)}>{$tr('Back')}</button>
-            </div>
-          {:else if mhConfirm}
-            <div class="signin-card">
-              <div class="signin-h">{$tr("Install {name}", { name: mhConfirm.name })}</div>
-              {#if mhConfirm.choice}
+          </section>
+        {:else if mhInstall.phase === "error"}
+          <section class="status-page">
+            <div class="title-2">{$tr("The install didn't finish")}</div>
+            <div class="banner err"><span>{mhInstall.error}</span></div>
+            <div class="button-row"><button class="btn pill suggested" onclick={resetInstall}>{$tr("Back to apps")}</button></div>
+          </section>
+        {:else if mhPlanning}
+          <section class="status-page">
+            <div class="spinner big"></div>
+            <div class="title-2">{$tr("Install {name}", { name: mhPlanning.name })}</div>
+            <div class="body">{$tr("Checking which versions Adobe offers…")}</div>
+            <div class="button-row"><button class="btn pill" onclick={() => (mhPlanning = null)}>{$tr("Back")}</button></div>
+          </section>
+        {:else if mhConfirm}
+          <section class="group">
+            <div class="group-head"><div>
+              <div class="title-2">{$tr("Install {name}", { name: mhConfirm.name })}</div>
+              <div class="group-desc">{$tr("Install into")} <code>{mhTarget}</code></div>
+            </div></div>
+            {#if mhConfirm.choice}
+              <div class="boxed-list">
                 {#if mhConfirm.choice.tested}
-                  <label class="speech-opt">
-                    <input type="radio" bind:group={mhVersion} value="tested" />
-                    <span>{$tr("Version {v}", { v: mhConfirm.choice.tested.label })}
-                      <span class="speech-help">{$tr('Tested by Neutron. Recommended.')}</span>
-                    </span>
+                  <label class="row activatable opt">
+                    <input class="radio-btn" type="radio" bind:group={mhVersion} value="tested" />
+                    <div class="row-main">
+                      <div class="row-title">{$tr("Version {v}", { v: mhConfirm.choice.tested.label })} <span class="tag ok">{$tr("Recommended")}</span></div>
+                      <div class="row-sub">{$tr("Tested by Neutron. Recommended.")}</div>
+                    </div>
                   </label>
                 {/if}
-                <label class="speech-opt">
-                  <input type="radio" bind:group={mhVersion} value="newest" />
-                  <span>{mhConfirm.choice.newest.label ? $tr("Version {v}", { v: mhConfirm.choice.newest.label }) : $tr("Adobe's newest version")}
-                    <span class="speech-help">{$tr(UNTESTED_HELP)}</span>
-                  </span>
+                <label class="row activatable opt">
+                  <input class="radio-btn" type="radio" bind:group={mhVersion} value="newest" />
+                  <div class="row-main">
+                    <div class="row-title">{mhConfirm.choice.newest.label ? $tr("Version {v}", { v: mhConfirm.choice.newest.label }) : $tr("Adobe's newest version")}</div>
+                    <div class="row-sub">{$tr(UNTESTED_HELP)}</div>
+                  </div>
                 </label>
-              {/if}
-              {#if SPEECH_APPS.includes(mhConfirm.id)}
-                <label class="speech-opt">
-                  <input type="checkbox" bind:checked={mhSpeech} />
-                  <span>{$tr(SPEECH_LABEL)}
-                    <span class="speech-help">{$tr(SPEECH_HELP)}</span>
-                  </span>
+              </div>
+            {/if}
+            {#if SPEECH_APPS.includes(mhConfirm.id)}
+              <div class="boxed-list">
+                <label class="row activatable opt">
+                  <div class="row-main">
+                    <div class="row-title">{$tr(SPEECH_LABEL)}</div>
+                    <div class="row-sub">{$tr(SPEECH_HELP)}</div>
+                  </div>
+                  <input class="switch" type="checkbox" bind:checked={mhSpeech} />
                 </label>
+              </div>
+            {/if}
+            <div class="button-row end">
+              <button class="btn pill" onclick={() => (mhConfirm = null)}>{$tr("Back")}</button>
+              <button class="btn pill suggested" onclick={() => startInstall(mhConfirm, { speechPacks: mhSpeech, allowUnverified: mhVersion === "newest" })}>{$tr("Install")}</button>
+            </div>
+          </section>
+        {:else if mhMethod === "download"}
+          <section class="group">
+            <div class="group-head"><div>
+              <div class="title-2">{$tr("Download from Adobe")}</div>
+              <div class="group-desc">{$tr("Genuine Adobe files download straight from Adobe — no sign-in needed to install. You sign in inside the app, the same as on Windows.")}</div>
+            </div></div>
+            <div class="boxed-list">
+              <label class="row vertical target">
+                <span class="caption-heading faint">{$tr("Install into")}</span>
+                <input class="entry" bind:value={mhTarget} spellcheck="false" />
+              </label>
+            </div>
+          </section>
+          <section class="group">
+            <div class="group-head"><div><div class="group-title">{$tr("Choose an app to install")}</div></div></div>
+            <div class="boxed-list">
+              {#each mhCatalog as a}
+                <button class="row activatable" onclick={() => pickInstall(a)}>
+                  <span class="sap" title={a.sap}>{sapBadge(a)}</span>
+                  <div class="row-main"><div class="row-title">{a.name}</div></div>
+                  <span class="btn sm">{$tr("Install")}</span>
+                </button>
+              {/each}
+              {#if mhCatalogLoad.phase === "error"}
+                <div class="row"><div class="row-sub t-error">{$tr("Could not load the app list: {error}", { error: mhCatalogLoad.error })}</div></div>
+              {:else if mhCatalogLoad.phase === "loading"}
+                <div class="row"><span class="spinner"></span><div class="row-sub">{$tr("Loading catalog…")}</div></div>
               {/if}
-              <button class="primary" onclick={() => startInstall(mhConfirm, { speechPacks: mhSpeech, allowUnverified: mhVersion === "newest" })}>{$tr('Install')}</button>
-              <button class="ghost" onclick={() => (mhConfirm = null)}>{$tr('Back')}</button>
             </div>
-          {:else if mhMethod === "download"}
-            <div class="signin-card">
-              <div class="signin-h">{$tr('Choose an app to install')}</div>
-              <div class="signin-d">{$tr('Genuine Adobe files download straight from Adobe — no sign-in needed to install. You sign in inside the app, the same as on Windows.')}</div>
-              <div class="mh-target">
-                <label>{$tr('Install into')}</label>
-                <input bind:value={mhTarget} spellcheck="false" />
-              </div>
-              <div class="mh-applist">
-                {#each mhCatalog as a}
-                  <button class="mh-app" onclick={() => pickInstall(a)}>
-                    <span class="mh-app-badge">{a.sap}</span>
-                    <span class="mh-app-name">{a.name}</span>
-                    <span class="mh-app-go">{$tr('Install →')}</span>
-                  </button>
-                {/each}
-                {#if mhCatalogLoad.phase === "error"}
-                  <div class="banner err mh-banner">{$tr("Could not load the app list: {error}", { error: mhCatalogLoad.error })}</div>
-                {:else if mhCatalogLoad.phase === "loading"}
-                  <div class="signin-d">{$tr('Loading catalog…')}</div>
-                {/if}
-              </div>
-            </div>
-          {:else}
-            <!-- windows / offline — source picker, then the apps found in it. -->
-            <div class="signin-card">
-              <div class="signin-h">
-                {mhMethod === "windows" ? $tr("Choose the Windows install") : $tr("Choose the offline package")}
-              </div>
-              <div class="signin-d">
+          </section>
+        {:else}
+          <!-- windows / offline — source picker, then the apps found in it. -->
+          <section class="group">
+            <div class="group-head"><div>
+              <div class="title-2">{mhMethod === "windows" ? $tr("Copy from a Windows install") : $tr("Install from an offline package")}</div>
+              <div class="group-desc">
                 {#if mhMethod === "windows"}
-                  {$tr('Point at a Windows install root — a Wine')} <b>drive_c</b>{$tr(', a mounted Windows')}
-                  <b>C:</b>{$tr(' drive, or a copied tree (anything containing')}
-                  <b>Program&nbsp;Files/Adobe</b>{$tr('). No Adobe sign-in needed.')}
+                  {$tr("Point at a Windows install root — a Wine")} <b>drive_c</b>{$tr(", a mounted Windows")} <b>C:</b>{$tr(" drive, or a copied tree (anything containing")} <b>Program&nbsp;Files/Adobe</b>{$tr("). No Adobe sign-in needed.")}
                 {:else}
-                  {$tr('Point at an offline package — either a folder in the layout')} <b>mudhut download</b>{$tr(' stages (per-app folders with')}
-                  <b>Application.json</b>{$tr(' + payload files), or an')} <b>.iso</b>{$tr(' disc image, which is mounted and installed from directly. No extracting, no copying, no Adobe sign-in needed.')}
+                  {$tr("Point at an offline package — either a folder in the layout")} <b>mudhut download</b>{$tr(" stages (per-app folders with")} <b>Application.json</b>{$tr(" + payload files), or an")} <b>.iso</b>{$tr(" disc image, which is mounted and installed from directly. No extracting, no copying, no Adobe sign-in needed.")}
                 {/if}
               </div>
-              <div class="mh-target">
-                <label>{mhMethod === "windows" ? $tr("Windows install root") : $tr("Package folder or .iso")}</label>
-                <div class="mh-source-row">
-                  <input bind:value={mhSource} spellcheck="false"
+            </div></div>
+            <div class="boxed-list">
+              <div class="row vertical target">
+                <span class="caption-heading faint">{mhMethod === "windows" ? $tr("Windows install root") : $tr("Package folder or .iso")}</span>
+                <div class="source-row">
+                  <input class="entry" bind:value={mhSource} spellcheck="false"
                          placeholder={mhMethod === "windows" ? "/path/to/drive_c or mounted C:" : "/path/to/package/products or /path/to/disc.iso"}
                          onkeydown={(e) => { if (e.key === "Enter") scanSource(); }} />
-                  <button class="ghost" onclick={browseSource}>{$tr('Browse…')}</button>
+                  <button class="btn" onclick={browseSource}>{$tr("Browse…")}</button>
                   {#if mhMethod === "offline"}
-                    <button class="ghost" onclick={browseSourceIso}>{$tr('Choose ISO…')}</button>
+                    <button class="btn" onclick={browseSourceIso}>{$tr("Choose ISO…")}</button>
                   {/if}
-                  <button class="ghost" onclick={scanSource}
+                  <button class="btn suggested" onclick={scanSource}
                           disabled={!mhSource.trim() || mhScan.phase === "scanning"}>
                     {mhScan.phase === "scanning" ? $tr("Scanning…") : $tr("Scan")}
                   </button>
                 </div>
               </div>
-              {#if mhScan.phase === "error"}
-                <div class="banner err mh-banner">{mhScan.error}</div>
-              {:else if mhScan.phase === "done"}
-                {#if mhKindMismatch}
-                  <div class="banner err mh-banner">
-                    {mhScan.kind === "windows"
-                      ? $tr("That folder is a Windows install, not an offline package — go back and pick “Copy from an existing Windows install”.")
-                      : $tr("That folder is an offline package, not a Windows install — go back and pick “Install from an offline package”.")}
-                  </div>
-                {:else}
-                  <div class="mh-target">
-                    <label>{$tr('Install into')}</label>
-                    <input bind:value={mhTarget} spellcheck="false" />
-                  </div>
-                  <div class="mh-applist">
-                    {#each mhScan.apps as a}
-                      {#if a.present}
-                        <button class="mh-app" onclick={() => startInstall(a)}>
-                          <span class="mh-app-badge">{a.sap}</span>
-                          <span class="mh-app-name">{a.name}</span>
-                          <span class="mh-app-go">{$tr('Install →')}</span>
-                        </button>
-                      {:else}
-                        <div class="mh-app absent">
-                          <span class="mh-app-badge">{a.sap}</span>
-                          <span class="mh-app-name">{a.name}</span>
-                          <span class="mh-app-go">{$tr('not found')}</span>
-                        </div>
-                      {/if}
-                    {/each}
-                    {#if !mhScan.apps.some((a) => a.present)}
-                      <div class="signin-d">{$tr('No installable Adobe apps found in this source.')}</div>
-                    {/if}
-                  </div>
-                {/if}
-              {/if}
             </div>
+          </section>
+          {#if mhScan.phase === "error"}
+            <div class="banner err"><span>{mhScan.error}</span></div>
+          {:else if mhScan.phase === "done"}
+            {#if mhKindMismatch}
+              <div class="banner err"><span>
+                {mhScan.kind === "windows"
+                  ? $tr("That folder is a Windows install, not an offline package — go back and pick “Copy from an existing Windows install”.")
+                  : $tr("That folder is an offline package, not a Windows install — go back and pick “Install from an offline package”.")}
+              </span></div>
+            {:else}
+              <section class="group">
+                <div class="boxed-list">
+                  <label class="row vertical target">
+                    <span class="caption-heading faint">{$tr("Install into")}</span>
+                    <input class="entry" bind:value={mhTarget} spellcheck="false" />
+                  </label>
+                </div>
+                <div class="group-head"><div><div class="group-title">{$tr("Found in this source")}</div></div></div>
+                <div class="boxed-list">
+                  {#each mhScan.apps as a}
+                    {#if a.present}
+                      <button class="row activatable" onclick={() => startInstall(a)}>
+                        <span class="sap" title={a.sap}>{sapBadge(a)}</span>
+                        <div class="row-main"><div class="row-title">{a.name}</div></div>
+                        <span class="btn sm">{$tr("Install")}</span>
+                      </button>
+                    {:else}
+                      <div class="row absent">
+                        <span class="sap" title={a.sap}>{sapBadge(a)}</span>
+                        <div class="row-main"><div class="row-title">{a.name}</div></div>
+                        <span class="row-sub">{$tr("not found")}</span>
+                      </div>
+                    {/if}
+                  {/each}
+                  {#if !mhScan.apps.some((a) => a.present)}
+                    <div class="row"><div class="row-sub">{$tr("No installable Adobe apps found in this source.")}</div></div>
+                  {/if}
+                </div>
+              </section>
+            {/if}
           {/if}
-        </section>
+        {/if}
       {/if}
     </div>
+
   {:else if view === "support"}
-    <header>
-      <div>
-        <div class="title">{$tr('Support')}</div>
-        <div class="subtitle">{$tr('Help keep Neutron going')}</div>
-      </div>
-    </header>
-    <div class="scroll"><SupportPanel /></div>
+    <SupportPanel />
+
   {:else if view === "preferences"}
-    <header>
-      <div>
-        <div class="title">{$tr('Preferences')}</div>
-        <div class="subtitle">{$tr('Collider settings')}{settingsDir ? $tr(' · stored in {dir}', { dir: settingsDir }) : ""}</div>
+    <div class="clamp">
+      <div class="group-head">
+        <div>
+          <div class="title-2">{$tr("Preferences")}</div>
+          <div class="group-desc">{$tr("Collider settings")}{settingsDir ? $tr(" · stored in {dir}", { dir: settingsDir }) : ""}</div>
+        </div>
       </div>
-    </header>
-    <div class="scroll">
-      <section class="prefs">
-        <div class="pref-group">
-          <div class="pref-label">{$tr('Language')}</div>
-          <div class="pref-desc">{$tr('Choose the language shown in Collider.')}</div>
-          <div class="pref-row">
-            <select class="scale-select" value={settings.language ?? ""}
-                    onchange={(e) => changeLanguage(e.currentTarget.value)}>
-              <option value="">{$tr('System (follow system language)')}</option>
+
+      <section class="group">
+        <div class="group-head"><div>
+          <div class="group-title">{$tr("Appearance")}</div>
+          <div class="group-desc">{$tr("How Collider itself looks. The apps' own windows are themed under Window decoration theme.")}</div>
+        </div></div>
+        <div class="boxed-list">
+          <div class="row vertical">
+            <div class="row-title">{$tr("Theme")}</div>
+            <div class="theme-picks">
+              {#each APP_THEMES as t}
+                <button class="theme-pick" class:sel={(settings.app_theme || "very-dark") === t.id}
+                        onclick={() => setAppearance("app_theme", t.id)} aria-pressed={(settings.app_theme || "very-dark") === t.id}>
+                  <span class="theme-prev" style="background: {t.swatch[0]};">
+                    <span class="tp-side" style="background: {t.swatch[0]};"></span>
+                    <span class="tp-card" style="background: {t.swatch[1]};"></span>
+                    <span class="tp-accent"></span>
+                  </span>
+                  <span class="theme-label">{$tr(t.label)}</span>
+                </button>
+              {/each}
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-main"><div class="row-title">{$tr("Accent colour")}</div>
+              <div class="row-sub">{$tr(ACCENTS.find((a) => a.id === accentOf(settings))?.label ?? "")}</div></div>
+            <div class="accents">
+              {#each ACCENTS as a}
+                <button class="accent-pick" class:sel={accentOf(settings) === a.id} style="--c: {a.color};"
+                        title={$tr(a.label)} aria-label={$tr(a.label)} onclick={() => setAppearance("app_accent", a.id)}></button>
+              {/each}
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-main"><div class="row-title">{$tr("Language")}</div>
+              <div class="row-sub">{$tr("Choose the language shown in Collider.")}</div></div>
+            <select class="dropdown" value={settings.language ?? ""} onchange={(e) => changeLanguage(e.currentTarget.value)}>
+              <option value="">{$tr("System (follow system language)")}</option>
               {#each Object.entries(LOCALE_LABELS) as [code, label]}
                 <option value={code}>{label}</option>
               {/each}
             </select>
           </div>
         </div>
+      </section>
 
-        <div class="pref-group">
-          <div class="pref-label">{$tr('Display scale')}</div>
-          <div class="pref-desc">
-            {$tr('How large the app UI renders.')} <b>{$tr('Auto')}</b> {$tr("matches your desktop's scale. Best results: set the same scale in your desktop's display settings.")}
-          </div>
-          <div class="pref-row">
-            <select class="scale-select"
+      <section class="group">
+        <div class="group-head"><div><div class="group-title">{$tr("Display")}</div></div></div>
+        <div class="boxed-list">
+          <div class="row">
+            <div class="row-main">
+              <div class="row-title">{$tr("Display scale")}</div>
+              <div class="row-sub">{$tr("How large the Adobe apps' UI renders.")} <b>{$tr("Auto")}</b> {$tr("matches your desktop's scale. Best results: set the same scale in your desktop's display settings.")}</div>
+            </div>
+            <select class="dropdown"
                     value={settings.scale_mode === "manual" && settings.scale_value ? String(settings.scale_value) : "auto"}
                     onchange={(e) => setScale(e.currentTarget.value)}>
               <option value="auto">{$tr("Auto (match desktop)")}{detectedScale?.scale ? ` — ${pct(detectedScale.scale)}` : ""}</option>
@@ -1704,169 +1877,193 @@
             </select>
           </div>
           {#if detectedScale?.warning && settings.scale_mode !== "manual"}
-            <div class="pref-desc warn">⚠ {detectedScale.warning}</div>
+            <div class="row"><div class="row-sub t-warning">{detectedScale.warning}</div></div>
           {/if}
         </div>
+      </section>
 
-        <div class="pref-group">
-          <div class="pref-label">{$tr('Window decoration theme')}</div>
-          <div class="pref-desc">
-            {$tr('Colors for the title bar, menu bar and window buttons Neutron draws around every app in the prefix, and for the dialogs Wine draws. Pick a preset or edit any color to make a custom theme.')}
-            {$tr('Applied to the prefix on launch —')} <b>{$tr('restart the app to see changes')}</b>{$tr('.')}
-          </div>
-          <div class="pref-row">
-            {#each [...themePresets, { id: "custom", label: $tr("Custom") }] as p}
-              <label class="radio">
-                <input type="radio" name="theme" value={p.id}
-                       checked={settings.theme === p.id}
-                       onchange={() => setTheme(p.id)} />
-                {$tr(p.label)}
-              </label>
-            {/each}
-          </div>
-
-          <div class="theme-editor">
-            {#each COLOR_GROUPS as group}
-              <div class="theme-col">
-                <div class="theme-col-label">{$tr(group.label)}</div>
-                {#each group.keys as [key, label]}
-                  <label class="swatch-row">
-                    <input type="color" class="swatch"
-                           value={rgbToHex(activeColors()[key])}
-                           oninput={(e) => setColor(key, e.currentTarget.value)} />
-                    <span>{$tr(label)}</span>
-                  </label>
-                {/each}
-              </div>
-            {/each}
-          </div>
-
-          {#if lowContrast.length}
-            <div class="pref-desc warn">
-              ⚠ {$tr("Low contrast in the {names} — text may be hard to read.", { names: joinAnd(lowContrast.map((x) => $tr(x)), $locale) })}
+      <section class="group">
+        <div class="group-head"><div>
+          <div class="group-title">{$tr("Window decoration theme")}</div>
+          <div class="group-desc">{$tr("Colors for the title bar, menu bar and window buttons Neutron draws around every app in the prefix, and for the dialogs Wine draws. Pick a preset or edit any color to make a custom theme.")} {$tr("Applied to the prefix on launch —")} <b>{$tr("restart the app to see changes")}</b>{$tr(".")}</div>
+        </div></div>
+        <div class="boxed-list">
+          <div class="row">
+            <div class="row-main"><div class="row-title">{$tr("Theme")}</div></div>
+            <div class="linked">
+              {#each [...themePresets, { id: "custom", label: "Custom" }] as p}
+                <button class="btn sm" class:on={settings.theme === p.id} onclick={() => setTheme(p.id)}>{$tr(p.label)}</button>
+              {/each}
             </div>
-          {/if}
-
-          <div class="theme-col-label" style="margin-top:18px;">{$tr('Window buttons (_ □ X)')}</div>
-          <div class="icon-grid">
-            {#each iconSets as s}
-              <button class="icon-card" class:sel={settings.button_icon_set === s.id}
-                      onclick={() => { settings.button_icon_set = s.id; saveSettings(); }}>
-                {#if s.preview}
-                  <img class="icon-thumb" src={s.preview} alt={s.label} />
-                {:else}
-                  <span class="icon-thumb placeholder">_&nbsp;□&nbsp;✕</span>
-                {/if}
-                <span class="icon-card-label">{$tr(s.label)}</span>
+          </div>
+          <div class="row vertical">
+            <div class="theme-editor">
+              {#each COLOR_GROUPS as group}
+                <div class="theme-col">
+                  <div class="caption-heading faint">{$tr(group.label)}</div>
+                  {#each group.keys as [key, label]}
+                    <label class="swatch-row">
+                      <input type="color" class="swatch"
+                             value={rgbToHex(activeColors()[key])}
+                             oninput={(e) => setColor(key, e.currentTarget.value)} />
+                      <span>{$tr(label)}</span>
+                    </label>
+                  {/each}
+                </div>
+              {/each}
+            </div>
+            {#if lowContrast.length}
+              <div class="row-sub t-warning">{$tr("Low contrast in the {names} — text may be hard to read.", { names: joinAnd(lowContrast.map((x) => $tr(x)), $locale) })}</div>
+            {/if}
+          </div>
+          <div class="row vertical">
+            <div class="row-title">{$tr("Window buttons (_ □ X)")}</div>
+            <div class="icon-grid">
+              {#each iconSets as s}
+                <button class="icon-card" class:sel={settings.button_icon_set === s.id}
+                        onclick={() => { settings.button_icon_set = s.id; saveSettings(); }}>
+                  {#if s.preview}
+                    <img class="icon-thumb" src={s.preview} alt={s.label} />
+                  {:else}
+                    <span class="icon-thumb placeholder">_&nbsp;□&nbsp;✕</span>
+                  {/if}
+                  <span class="icon-card-label">{$tr(s.label)}</span>
+                </button>
+              {/each}
+              <button class="icon-card" onclick={importIcons} disabled={importing}>
+                <span class="icon-thumb placeholder">{importing ? "…" : "+"}</span>
+                <span class="icon-card-label">{importing ? $tr("Importing…") : $tr("Import…")}</span>
               </button>
-            {/each}
-            <button class="icon-card" onclick={importIcons} disabled={importing}>
-              <span class="icon-thumb placeholder">{importing ? "…" : "+"}</span>
-              <span class="icon-card-label">{importing ? $tr("Importing…") : $tr("Import…")}</span>
-            </button>
-          </div>
-          <div class="pref-desc muted">
-            {$tr('Pick a style or import your own — a folder with')} <b>{$tr('close')}</b>{listSeparator($locale)}<b>{$tr('min')}</b>{listSeparator($locale)}<b>{$tr('max')}</b>{listSeparator($locale)}<b>{$tr('restore')}</b>
-            {$tr('images (.png or .ico). Restart the app to apply; the close button still highlights red on hover.')}
-          </div>
-
-          <div class="pref-row" style="margin-top:12px;">
-            <button class="ghost-btn" onclick={resetToDark} disabled={settings.theme === "dark"}>
-              {$tr('Reset to Dark')}
-            </button>
-            <span class="muted">{$tr('Close-button hover stays red on every theme (by design).')}</span>
-          </div>
-        </div>
-
-        <div class="pref-group">
-          <div class="pref-label">{$tr('Adobe app updates')}</div>
-          <div class="pref-desc">
-            {$tr('While it is open, Collider checks with Adobe about once a day which versions of your Adobe apps are available. It sends no account or file information. Nothing installs until you choose to update.')}
-          </div>
-          {#if !upd.supported}
-            <div class="pref-desc warn">{upd.unsupported === "missing"
-              ? $tr("Set up Neutron to get Adobe update checks.")
-              : $tr("Update Neutron to get Adobe update checks.")}</div>
-          {:else}
-            <label class="radio">
-              <input type="checkbox" checked={settings.adobe_update_check !== false}
-                     onchange={(e) => setUpdateSetting("adobe_update_check", e.currentTarget.checked)} />
-              {$tr('Check for Adobe app updates')}
-            </label>
-            <div class="pref-row" style="margin-top:10px;">
-              <span class="muted pref-small">
-                {#if upd.refreshing}{$tr('Checking with Adobe…')}
-                {:else if upd.lastReachedAt}{$tr('Last checked {when}', { when: when(upd.lastReachedAt) })}
-                {:else}{$tr('Not checked with Adobe yet')}{/if}
-              </span>
-              <button class="ghost-btn" disabled={upd.refreshing || !validPrefixPaths().length}
-                      onclick={() => checkNow(validPrefixPaths())}>{$tr('Check now')}</button>
             </div>
-            {#if upd.lastNetwork && !upd.lastNetwork.online}
-              <div class="pref-desc muted" style="margin:8px 0 0;">{upd.lastNetwork.feed_error ?? $tr("Couldn't reach Adobe.")}
-                {$tr('Collider shows what Mud Hut last knew.')}</div>
-            {/if}
-            {#if upd.failed}
-              <div class="pref-desc muted" style="margin:8px 0 0;">{$tr('Update check failed: {error}', { error: upd.failed })}</div>
-            {/if}
-          {/if}
-          <label class="radio" style="margin-top:14px;">
-            <input type="checkbox" checked={settings.adobe_update_snapshot !== false}
-                   onchange={(e) => setUpdateSetting("adobe_update_snapshot", e.currentTarget.checked)} />
-            {$tr('Keep a backup copy before updating (uses disk space)')}
-          </label>
-          <div class="pref-desc muted" style="margin:6px 0 0;">
-            {$tr('If an update fails, the backup copy is put back automatically. Neutron recommends the versions it has tested; newer ones show as “not yet tested”, and you can still update to them.')}
+            <div class="row-sub">{$tr("Pick a style or import your own — a folder with")} <b>{$tr("close")}</b>{listSeparator($locale)}<b>{$tr("min")}</b>{listSeparator($locale)}<b>{$tr("max")}</b>{listSeparator($locale)}<b>{$tr("restore")}</b> {$tr("images (.png or .ico). Restart the app to apply; the close button still highlights red on hover.")}</div>
+          </div>
+          <div class="row">
+            <div class="row-main"><div class="row-sub">{$tr("Close-button hover stays red on every theme (by design).")}</div></div>
+            <button class="btn sm" onclick={resetToDark} disabled={settings.theme === "dark"}>{$tr("Reset to Dark")}</button>
           </div>
         </div>
+      </section>
 
-        <div class="pref-group">
-          <div class="pref-label">Neutron</div>
-          <div class="pref-desc">
-            {#if vers?.cli}
-              CLI {vers.cli} · neutron-wine {vers.neutron_wine ?? $tr('not installed')} ·
-              Mud Hut {vers.mudhut ?? $tr('not installed')} · Collider {vers.collider}
-            {:else}
-              {$tr('The Neutron CLI is not installed. Use')} <b>{$tr('Set up')}</b> {$tr('on the Apps page.')}
-            {/if}
+      <section class="group">
+        <div class="group-head"><div>
+          <div class="group-title">{$tr("Adobe app updates")}</div>
+          <div class="group-desc">{$tr("While it is open, Collider checks with Adobe about once a day which versions of your Adobe apps are available. It sends no account or file information. Nothing installs until you choose to update.")}</div>
+        </div></div>
+        <div class="boxed-list">
+          {#if !upd.supported}
+            <div class="row"><div class="row-sub t-warning">{upd.unsupported === "missing"
+              ? $tr("Set up Neutron to get Adobe update checks.")
+              : $tr("Update Neutron to get Adobe update checks.")}</div></div>
+          {:else}
+            <label class="row activatable">
+              <div class="row-main"><div class="row-title">{$tr("Check for Adobe app updates")}</div></div>
+              <input class="switch" type="checkbox" checked={settings.adobe_update_check !== false}
+                     onchange={(e) => setUpdateSetting("adobe_update_check", e.currentTarget.checked)} />
+            </label>
+            <div class="row">
+              <div class="row-main">
+                <div class="row-sub">
+                  {#if upd.refreshing}{$tr("Checking with Adobe…")}
+                  {:else if upd.lastReachedAt}{$tr("Last checked {when}", { when: when(upd.lastReachedAt) })}
+                  {:else}{$tr("Not checked with Adobe yet")}{/if}
+                </div>
+                {#if upd.lastNetwork && !upd.lastNetwork.online}
+                  <div class="row-sub">{upd.lastNetwork.feed_error ?? $tr("Couldn't reach Adobe.")} {$tr("Collider shows what Mud Hut last knew.")}</div>
+                {/if}
+                {#if upd.failed}<div class="row-sub t-error">{$tr("Update check failed: {error}", { error: upd.failed })}</div>{/if}
+              </div>
+              <button class="btn sm" disabled={upd.refreshing || !validPrefixPaths().length}
+                      onclick={() => checkNow(validPrefixPaths())}>{$tr("Check now")}</button>
+            </div>
+          {/if}
+          <label class="row activatable">
+            <div class="row-main">
+              <div class="row-title">{$tr("Keep a backup copy before updating")}</div>
+              <div class="row-sub">{$tr("Uses disk space. If an update fails, the backup copy is put back automatically. Neutron recommends the versions it has tested; newer ones show as “not yet tested”, and you can still update to them.")}</div>
+            </div>
+            <input class="switch" type="checkbox" checked={settings.adobe_update_snapshot !== false}
+                   onchange={(e) => setUpdateSetting("adobe_update_snapshot", e.currentTarget.checked)} />
+          </label>
+        </div>
+      </section>
+
+      <section class="group">
+        <div class="group-head"><div><div class="group-title">Neutron</div></div></div>
+        <div class="boxed-list">
+          <div class="row">
+            <div class="row-main">
+              {#if vers?.cli}
+                <div class="row-title">CLI {vers.cli}</div>
+                <div class="row-sub">neutron-wine {vers.neutron_wine ?? $tr("not installed")} · Mud Hut {vers.mudhut ?? $tr("not installed")} · Collider {vers.collider}</div>
+              {:else}
+                <div class="row-title">{$tr("The Neutron CLI is not installed")}</div>
+                <div class="row-sub">{$tr("Use")} <b>{$tr("Set up")}</b> {$tr("on Home.")}</div>
+              {/if}
+              {#if nrun.phase === "running" && nrun.kind === "update"}
+                <div class="row-sub">{$tr("Updating")} · {nrun.stage} {nrun.msg}</div>
+              {:else if nrun.phase === "done" && nrun.kind === "update"}
+                {#if updatePrefixesNote}
+                  <div class="row-sub t-warning">{$tr("Update finished. Prefixes:")} {updatePrefixesNote}</div>
+                {:else}
+                  <div class="row-sub t-success">{$tr("Up to date. Prefixes were moved to the newest runtime.")}</div>
+                {/if}
+              {:else if nrun.phase === "error" && nrun.kind === "update"}
+                <div class="row-sub t-error">{nrun.error}</div>
+              {/if}
+              {#if uninstalled}
+                <div class="row-sub">{$tr("Neutron was uninstalled ({n} items removed).", { n: uninstalled.removed })}
+                  {#if uninstalled.prefixes_not_removed?.length}{$tr("Your prefixes were kept.")}{/if}</div>
+              {/if}
+            </div>
           </div>
-          {#if nrun.phase === "running" && nrun.kind === "update"}
-            <div class="pref-desc">{$tr('Updating')} · {nrun.stage} {nrun.msg}</div>
-          {:else if nrun.phase === "done" && nrun.kind === "update"}
-            {#if updatePrefixesNote}
-              <div class="pref-desc warn">{$tr('Update finished. Prefixes:')} {updatePrefixesNote}</div>
+          {#if nupd && !nupd.checking}
+            {#if nupd.error}
+              <div class="row"><div class="row-sub t-error">{$tr("Couldn't check: {error}", { error: nupd.error })}</div></div>
             {:else}
-              <div class="pref-desc">{$tr('Up to date. Prefixes were moved to the newest runtime.')}</div>
+              {#each nupd.pieces ?? [] as pc (pc.id)}
+                <div class="row piece">
+                  <span class="dot {pc.status === 'update' || pc.status === 'missing' ? 'warn' : pc.status === 'unknown' ? 'bad' : 'ok'}"></span>
+                  <div class="row-main">
+                    <div class="row-title">{pc.name}</div>
+                    <div class="row-sub">
+                      {$tr(PIECE_STATUS[pc.status] ?? pc.status)}{#if pc.status === "update"}: {pc.installed} → {pc.latest}
+                      {:else if pc.installed}{" "}· {pc.installed}{/if}{#if pc.error}{" "}· {pc.error}{/if}
+                    </div>
+                  </div>
+                </div>
+              {/each}
             {/if}
-          {:else if nrun.phase === "error" && nrun.kind === "update"}
-            <div class="pref-desc warn">⚠ {nrun.error}</div>
           {/if}
-          {#if uninstalled}
-            <div class="pref-desc">{$tr('Neutron was uninstalled ({n} items removed).', { n: uninstalled.removed })}
-              {#if uninstalled.prefixes_not_removed?.length} {$tr('Your prefixes were kept.')}{/if}</div>
-          {/if}
-          <div class="pref-row">
-            <!-- "Update Neutron", not "Update": Adobe app updates have their own buttons. The two
-                 never run together here (Neutron's update re-provisions prefixes); Mud Hut's prefix
-                 lock is what keeps them apart for real. -->
-            <button class="ghost-btn" onclick={() => runNeutron("update")}
+          <div class="row">
+            <!-- "Update Neutron", not "Update": Adobe app updates have their own buttons. The two never run together
+                 here (Neutron's update re-provisions prefixes); Mud Hut's prefix lock is what keeps them apart for real. -->
+            <button class="btn" onclick={checkNeutron} disabled={!vers?.cli || nupd?.checking || nrun.phase === "running"}
+                    title={$tr("Ask GitHub for the latest releases of Neutron, neutron-wine, Mud Hut and Collider. Nothing is installed.")}>
+              {#if nupd?.checking}<span class="spinner"></span> {$tr("Checking…")}{:else}{$tr("Check for updates")}{/if}
+            </button>
+            <button class="btn {nupd?.updates ? 'suggested' : ''}" onclick={() => runNeutron("update")}
                     disabled={!vers?.cli || nrun.phase === "running" || anyJob()}
                     title={anyJob() ? $tr("Wait for the Adobe app update to finish.") : ""}>
-              {nrun.phase === "running" && nrun.kind === "update" ? $tr("Updating…") : $tr("Update Neutron")}
+              {nrun.phase === "running" && nrun.kind === "update" ? $tr("Updating…")
+                : nupd?.updates ? `${$tr("Update Neutron")} (${nupd.updates})` : $tr("Update Neutron")}
             </button>
-            <button class="ghost-btn" onclick={() => { confirmUninstall = true; uninstallPrefixes = false; }}
-                    disabled={!vers?.cli || nrun.phase === "running"}>{$tr('Uninstall…')}</button>
+            {#if nupd && !nupd.checking && !nupd.error && !nupd.updates}
+              <span class="row-sub t-success">{$tr("Everything is up to date.")}</span>
+            {/if}
+            <span class="grow"></span>
+            <button class="btn flat danger" onclick={() => { confirmUninstall = true; uninstallPrefixes = false; }}
+                    disabled={!vers?.cli || nrun.phase === "running"}>{$tr("Uninstall…")}</button>
           </div>
           {#if confirmUninstall}
-            <div class="confirm">
-              <div>{$tr("This removes Neutron's runtime, downloads, logs, menu entries and icons, file associations, the KWin script and rule, the neutron command, Mud Hut, and Collider itself with its settings. ntsync stays on.")}</div>
-              <label class="radio">
-                <input type="checkbox" bind:checked={uninstallPrefixes} />
-                {$tr('Also delete my prefixes (the Adobe apps and their settings)')}
+            <div class="row vertical uninstall">
+              <div class="row-sub">{$tr("This removes Neutron's runtime, downloads, logs, menu entries and icons, file associations, the KWin script and rule, the neutron command, Mud Hut, and Collider itself with its settings. ntsync stays on.")}</div>
+              <label class="check-row">
+                <input class="check" type="checkbox" bind:checked={uninstallPrefixes} />
+                {$tr("Also delete my prefixes (the Adobe apps and their settings)")}
               </label>
-              <div class="pref-row">
-                <button class="ghost-btn danger" onclick={runUninstall}>{$tr('Uninstall')}</button>
-                <button class="ghost-btn" onclick={() => (confirmUninstall = false)}>{$tr('Cancel')}</button>
+              <div class="button-row start">
+                <button class="btn destructive" onclick={runUninstall}>{$tr("Uninstall")}</button>
+                <button class="btn" onclick={() => (confirmUninstall = false)}>{$tr("Cancel")}</button>
               </div>
             </div>
           {/if}
@@ -1874,18 +2071,9 @@
       </section>
     </div>
   {/if}
-
-    <footer>
-      {#if vers?.cli}
-        <span class="dot ok"></span>
-        {$tr('Neutron CLI')} {vers.cli}
-      {:else if vers}
-        <span class="dot bad"></span>
-        {$tr('Neutron CLI not installed')}
-      {/if}
-    </footer>
-  </main>
   </div>
+  {/key}
+  </main>
 
   {#if udReq}
     <UpdateDialog req={udReq} prefixName={prefixName(udReq.prefix)}
@@ -1906,32 +2094,32 @@
   {/if}
 
   {#if confirmTrash}
-    <div class="modal-back">
-      <div class="modal" role="alertdialog" aria-labelledby="trash-h">
-        <div class="modal-h" id="trash-h">{$tr('Remove {name}?', { name: confirmTrash.name })}</div>
-        <div class="modal-p">
-          {$tr('The prefix')} <code>{confirmTrash.path}</code> {$tr('moves to the trash with everything in it')}{confirmTrash.apps.length
-            ? $tr(', including {apps}', { apps: joinComma(confirmTrash.apps, $locale) }) : ""}{$tr(": its programs, their settings and their files. Its menu entries are removed. You can restore it from your file manager's Trash until you empty the trash.")}
+    <div class="dialog-back">
+      <div class="dialog" role="alertdialog" aria-labelledby="trash-h">
+        <div class="dialog-h" id="trash-h">{$tr("Remove {name}?", { name: confirmTrash.name })}</div>
+        <div class="dialog-p">
+          {$tr("The prefix")} <code>{confirmTrash.path}</code> {$tr("moves to the trash with everything in it")}{confirmTrash.apps.length
+            ? $tr(", including {apps}", { apps: joinComma(confirmTrash.apps, $locale) }) : ""}{$tr(": its programs, their settings and their files. Its menu entries are removed. You can restore it from your file manager's Trash until you empty the trash.")}
         </div>
-        <div class="modal-p">{$tr('Close every app and program in it first.')}</div>
-        <div class="modal-actions">
-          <button class="ghost-btn danger" onclick={() => removeToTrash(confirmTrash.path)}>{$tr('Move to trash')}</button>
-          <button class="primary" onclick={() => (confirmTrash = null)}>{$tr('Cancel')}</button>
+        <div class="dialog-p">{$tr("Close every app and program in it first.")}</div>
+        <div class="dialog-actions">
+          <button class="btn" onclick={() => (confirmTrash = null)}>{$tr("Cancel")}</button>
+          <button class="btn destructive" onclick={() => removeToTrash(confirmTrash.path)}>{$tr("Move to trash")}</button>
         </div>
       </div>
     </div>
   {/if}
 
   {#if closeGuard}
-    <div class="modal-back">
-      <div class="modal" role="alertdialog" aria-labelledby="close-guard-h">
-        <div class="modal-h" id="close-guard-h">{$tr('Collider is still working')}</div>
+    <div class="dialog-back">
+      <div class="dialog" role="alertdialog" aria-labelledby="close-guard-h">
+        <div class="dialog-h" id="close-guard-h">{$tr("Collider is still working")}</div>
         {#each closeGuard as line}
-          <div class="modal-p">{line}</div>
+          <div class="dialog-p">{line}</div>
         {/each}
-        <div class="modal-actions">
-          <button class="primary" onclick={() => (closeGuard = null)}>{$tr('Keep Collider open')}</button>
-          <button class="ghost-btn danger" onclick={closeAnyway}>{$tr('Close anyway')}</button>
+        <div class="dialog-actions">
+          <button class="btn destructive" onclick={closeAnyway}>{$tr("Close anyway")}</button>
+          <button class="btn suggested" onclick={() => (closeGuard = null)}>{$tr("Keep Collider open")}</button>
         </div>
       </div>
     </div>
@@ -1939,20 +2127,53 @@
 </div>
 
 <style>
-  .app { display: flex; flex-direction: column; height: 100vh; overflow: hidden; font-family: system-ui, sans-serif; color: #e8e8ec; }
-  .shell { display: flex; flex: 1; min-height: 0; }
+  /* --- sidebar: navigation in the window's own colour, buttons that only tint on hover / when active ---------- */
+  .sidebar { width: 212px; flex-shrink: 0; display: flex; flex-direction: column; gap: 2px; padding: 14px 10px 12px;
+             background: var(--sidebar-bg); min-height: 0; position: relative; z-index: 70; }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 18px; }
+  /* One copy per scale, each the exact pixel size it is drawn at. CSS picks it, not srcset: WebKit re-checks
+     resolution media queries when the window moves to a monitor with another scale, but keeps the srcset
+     choice it made at first paint. */
+  .logo { width: 30px; height: 30px; flex-shrink: 0; background: url(/collider-logo-44.png) 0 0 / 30px 30px no-repeat; }
+  @media (-webkit-min-device-pixel-ratio: 1.5), (min-resolution: 1.5dppx) { .logo { background-image: url(/collider-logo-88.png); } }
+  @media (-webkit-min-device-pixel-ratio: 2.5), (min-resolution: 2.5dppx) { .logo { background-image: url(/collider-logo-132.png); } }
+  .brand-name { font-size: 15px; font-weight: 800; }
+  .brand-by { font-size: 11.5px; color: var(--faint); }
+  .nav { display: flex; flex-direction: column; gap: 1px; }
+  .nav-spacer { flex: 1; min-height: 16px; }
+  .nav-item { display: flex; align-items: center; gap: 11px; width: 100%; height: 36px; padding: 0 11px; border: none;
+              border-radius: 9px; background: transparent; color: var(--fg); font-size: 14px; font-weight: 600;
+              text-align: left; cursor: pointer; opacity: 0.55;
+              transition: background-color 180ms ease, opacity 180ms ease; }
+  .nav-item > span:not(.dot):not(.count) { flex: 1; }
+  .nav-item:hover { opacity: 0.9; background: var(--hover); }
+  .nav-item.on { opacity: 1; background: var(--active); }
+  .nav-item svg { width: 16px; height: 16px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.5;
+                  stroke-linejoin: round; stroke-linecap: round; }
+  /* The gear only turns a little. */
+  .gear svg { transition: transform 420ms var(--ease); }
+  .gear:hover svg { transform: rotate(60deg); }
+  .accent-dot { background: var(--accent); }
+  .menu-anchor { position: relative; }
+  .debug-pop { left: calc(100% + 8px); bottom: 0; width: 300px; }
+  .sys-list { display: flex; flex-direction: column; max-height: 46vh; overflow-y: auto; }
+  .sys-row { display: flex; align-items: center; gap: 10px; padding: 5px 12px; border-radius: 7px; font-size: 13.5px; }
+  .sys-row:hover { background: var(--hover); }
+  .sys-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sys-empty { padding: 4px 12px 6px; font-size: 13px; }
+  .cli-line { display: flex; align-items: center; gap: 8px; padding: 12px 11px 2px; font-size: 12px; color: var(--faint); }
 
-  /* Title strip + window controls (DECISIONS C34). The strip is the page's own background, no
-     border, no title; the buttons follow .ghost (dim glyphs, 6px radius) and .dot.bad for close. */
-  .titlebar { flex-shrink: 0; height: 36px; display: flex; align-items: center; justify-content: flex-end; padding: 0 8px; }
-  .win-controls { display: flex; gap: 4px; }
-  .win-btn { width: 28px; height: 24px; padding: 0; border: none; border-radius: 6px; background: transparent; color: rgba(255,255,255,0.6); display: flex; align-items: center; justify-content: center; cursor: default; transition: background .12s, color .12s; }
-  .win-btn:hover { background: rgba(255,255,255,0.08); color: rgba(255,255,255,0.85); }
-  .win-btn:active { background: rgba(255,255,255,0.14); }
-  .win-btn.close { background: rgba(226,75,74,0.18); color: #ff9b9b; }
-  .win-btn.close:hover { background: rgba(226,75,74,0.32); color: #ffb3b3; }
-  .win-btn.close:active { background: rgba(226,75,74,0.45); }
-  .win-btn svg { fill: none; stroke: currentColor; stroke-width: 1; }
+  /* Window buttons: no bar, they float at the page's top right, faint until the pointer comes near. */
+  .drag-strip { position: absolute; top: 0; left: 0; right: 0; height: 30px; z-index: 40; }
+  .win-controls { position: absolute; top: 9px; right: 12px; z-index: 60; display: flex; gap: 10px; opacity: 0.45;
+                  transition: opacity 180ms ease; }
+  .win-controls:hover { opacity: 1; }
+  .win-btn { width: 22px; height: 22px; padding: 0; border: none; border-radius: 50%; background: var(--btn-bg);
+             color: var(--fg); display: flex; align-items: center; justify-content: center; cursor: default;
+             transition: background-color 120ms ease; }
+  .win-btn:hover { background: var(--btn-hover); }
+  .win-btn.close:hover { background: var(--error-bg); color: #fff; }
+  .win-btn svg { fill: none; stroke: currentColor; stroke-width: 1.3; }
   /* Resize handles along the window edge; the corners win over the sides. */
   .resize-handle { position: fixed; z-index: 100; }
   .resize-handle.n { top: 0; left: 8px; right: 8px; height: 4px; cursor: n-resize; }
@@ -1964,277 +2185,106 @@
   .resize-handle.sw { bottom: 0; left: 0; width: 8px; height: 8px; cursor: sw-resize; }
   .resize-handle.se { bottom: 0; right: 0; width: 8px; height: 8px; cursor: se-resize; }
 
-  aside { width: 200px; flex-shrink: 0; padding: 20px 14px; border-right: 1px solid rgba(255,255,255,0.06); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
-  .brand { display: flex; align-items: center; gap: 9px; padding: 0 6px 22px; }
-  /* One copy per scale, each the exact pixel size it is drawn at. CSS picks it, not srcset:
-     WebKit re-checks resolution media queries when the window moves to a monitor with another
-     scale, but keeps the srcset choice it made at first paint. */
-  .logo { width: 44px; height: 44px; display: block; flex-shrink: 0; background: url(/collider-logo-44.png) 0 0 / 44px 44px no-repeat; }
-  @media (-webkit-min-device-pixel-ratio: 1.5), (min-resolution: 1.5dppx) { .logo { background-image: url(/collider-logo-88.png); } }
-  @media (-webkit-min-device-pixel-ratio: 2.5), (min-resolution: 2.5dppx) { .logo { background-image: url(/collider-logo-132.png); } }
-  @media (-webkit-min-device-pixel-ratio: 3.5), (min-resolution: 3.5dppx) { .logo { background-image: url(/collider-logo-176.png); } }
-  .brand-name { font-size: 17px; font-weight: 700; }
-  .brand-by { font-size: 9.5px; color: rgba(255,255,255,0.35); }
-  .nav-section { flex-shrink: 0; font-size: 9.5px; text-transform: uppercase; letter-spacing: 1.2px; color: rgba(255,255,255,0.3); padding: 14px 8px 6px; }
-  .nav-item { padding: 7px 10px; border-radius: 8px; font-size: 13px; color: rgba(255,255,255,0.6); cursor: pointer; }
-  .nav-item.active { color: #fff; background: rgba(154,92,245,0.16); }
-  .nav-item.disabled { color: rgba(255,255,255,0.25); cursor: default; }
-  .nav-item.disabled:hover { background: transparent; }
+  /* --- pages ------------------------------------------------------------------------------------- */
+  .scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding-top: 18px;
+            animation: page-in 300ms var(--ease); }
+  @keyframes page-in { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: none; } }
+  .icon { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .icon.spin { animation: spin 0.9s linear infinite; }
+  .grow { flex: 1; }
+  .stack { display: flex; flex-direction: column; gap: 12px; }
+  .ellipsis-line { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .back { align-self: flex-start; margin: -10px 0 -14px -8px; }
 
-  main { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
-  header { flex-shrink: 0; padding: 16px 22px; border-bottom: 1px solid rgba(255,255,255,0.06); display: flex; align-items: center; justify-content: space-between; }
-  .scroll { flex: 1; overflow-y: auto; min-height: 0; }
-  .title { font-size: 16px; font-weight: 600; }
-  .subtitle { font-size: 11.5px; color: rgba(255,255,255,0.4); margin-top: 2px; }
+  .clamp.bar { padding-bottom: 0; }
+  .prefix-bar { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .prefix-pick { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .prefix-pick .dropdown { max-width: 220px; }
+  .prefix-path { flex: 1; min-width: 0; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bar-end { display: flex; gap: 6px; flex-shrink: 0; }
 
-  /* appearance:none: WebKitGTK otherwise draws the closed select with the desktop's GTK theme and
-     ignores this background, so a light theme put our light text on white (unreadable). */
-  .scale-select { appearance: none; -webkit-appearance: none; color-scheme: dark; background: rgba(255,255,255,0.06) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='rgba(255,255,255,0.6)' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 9px center; color: inherit; border: 1px solid rgba(255,255,255,0.12); border-radius: 6px; padding: 5px 26px 5px 8px; font-size: 12.5px; }
-  .scale-select option { background: #1c1c1f; color: #e6e6e6; }
-  .confirm { margin-top: 10px; padding: 12px 14px; border-radius: 8px; background: rgba(226,75,74,0.08); border: 1px solid rgba(226,75,74,0.25); font-size: 12.5px; display: flex; flex-direction: column; gap: 8px; }
-  .banner { margin: 14px 22px 0; padding: 10px 14px; border-radius: 8px; font-size: 12.5px; }
-  .banner.err { background: rgba(226,75,74,0.14); color: #ff9b9b; border: 1px solid rgba(226,75,74,0.3); }
-  .banner.ok-note { margin: 0; background: rgba(46,182,115,0.12); color: #9fe3bd; border: 1px solid rgba(46,182,115,0.3);
-                    line-height: 1.5; }
-  .banner.ok-note code { overflow-wrap: anywhere; }   /* the path may break anywhere; the sentence only between words */
-  .prereq { width: 100%; display: flex; flex-direction: column; gap: 8px; text-align: left; padding: 12px 14px;
-            border-radius: 10px; background: rgba(239,159,39,0.08); border: 1px solid rgba(239,159,39,0.28); }
-  .prereq-h { font-size: 13px; font-weight: 600; color: #f2c374; }
-  .prereq-fail { font-size: 12px; line-height: 1.5; color: #ff9b9b; overflow-wrap: anywhere; }
-  .prereq-d { font-size: 12px; line-height: 1.5; color: rgba(255,255,255,0.65); }
-  .prereq-cmd { display: block; padding: 7px 10px; border-radius: 7px; background: rgba(0,0,0,0.35);
-                font-size: 11.5px; color: #e8e8ec; word-break: break-all; user-select: text; }
 
-  .grid { padding: 22px; display: grid; grid-template-columns: repeat(auto-fill, 250px); gap: 14px; justify-content: start; }
-  .empty-apps { padding: 22px; color: rgba(255,255,255,0.4); font-size: 12.5px; }
-  /* Programs: their own section beneath the Adobe apps. */
-  .programs-note.no-adobe { margin: 22px 22px 16px; }
-  .programs { margin: 0 22px 22px; padding-top: 18px; border-top: 1px solid rgba(255,255,255,0.06); }
-  .programs-head { display: flex; align-items: center; gap: 12px; }
-  .programs-title { flex: 1; font-size: 13px; font-weight: 600; color: rgba(255,255,255,0.75); }
-  .programs .grid { padding: 14px 0 0; }
-  .programs .banner { margin: 10px 0 0; }
-  .programs-note { margin-top: 10px; font-size: 11.5px; color: rgba(255,255,255,0.55); line-height: 1.45; }
-  .programs-note.ok { color: #6fe3b0; }
-  .programs-empty { margin-top: 10px; font-size: 12px; color: rgba(255,255,255,0.4); }
-  .programs-dotnet { margin-top: 10px; display: flex; align-items: center; gap: 12px; padding: 10px 12px;
-    border-radius: 8px; background: rgba(255,255,255,0.04); font-size: 11.5px; color: rgba(255,255,255,0.7);
-    line-height: 1.45; }
-  .programs-dotnet span { flex: 1; }
-  /* The app-card styles (card / badge / pills / launch button / force-quit menu)
-     now live in src/lib/AppCard.svelte, tinted per app. */
+  .run-line { display: flex; align-items: center; gap: 10px; }
+  .run-stage { font-size: 14px; font-weight: 700; text-transform: capitalize; color: var(--accent); }
+  .prog-block { width: 100%; max-width: 420px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  .prog-block.left { max-width: none; align-items: stretch; margin-top: 4px; }
+  .prereq { width: 100%; display: flex; flex-direction: column; gap: 8px; text-align: left; }
+  .prereq-cmd { display: block; padding: 8px 10px; border-radius: 8px; word-break: break-all; }
+  .found { width: 100%; text-align: left; margin-top: 8px; }
+  .found-label { padding: 0 2px 8px; }
+  .done-mark { width: 64px; height: 64px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+               font-size: 32px; font-weight: 800; color: #fff; background: var(--success-bg); }
+  .pulse-soft { animation: pulse 2s infinite; }
 
-  .ghost { padding: 7px 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.1); background: rgba(255,255,255,0.04); color: #ccc; font-size: 12px; cursor: pointer; }
+  /* Prefixes */
+  .prefix.sel { box-shadow: 0 0 0 2px rgba(var(--accent-rgb), 0.45); }
+  .prefix.bad { opacity: 0.65; }
+  .pname { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .pname-edit { max-width: 320px; font-weight: 700; }
+  .sm-pill { padding: 5px 18px; min-height: 32px; }
+  .info-row { min-height: 40px; padding-top: 7px; padding-bottom: 7px; gap: 10px; }
+  .info-k { width: 64px; flex-shrink: 0; }
+  .info-v { flex: 1; min-width: 0; font-size: 13.5px; color: rgba(var(--fg-rgb),0.8); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .actions { flex-wrap: wrap; gap: 2px; min-height: 0; padding: 6px 8px; }
 
-  .sys { margin-top: 18px; display: flex; flex-direction: column; min-height: 0; flex: 1; }
-  .sys-list { display: flex; flex-direction: column; gap: 2px; overflow-y: auto; min-height: 0; }
-  .sys-row { display: flex; align-items: center; gap: 8px; padding: 4px 10px; border-radius: 6px; font-size: 11.5px; flex-shrink: 0; }
-  .sys-row:hover { background: rgba(255,255,255,0.04); }
-  .sys-name { color: rgba(255,255,255,0.6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .sys-empty { padding: 4px 10px; font-size: 11px; color: rgba(255,255,255,0.3); }
-  .sys-btn { margin: 8px 10px 0; padding: 6px 10px; border-radius: 7px; border: 1px solid rgba(255,255,255,0.14);
-             background: rgba(255,255,255,0.04); color: rgba(255,255,255,0.75); font-size: 11.5px; text-align: left;
-             cursor: pointer; flex-shrink: 0; }
-  .sys-btn:hover { background: rgba(255,255,255,0.08); color: #f0f0f2; }
-  .dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; background: rgba(255,255,255,0.3); }
-  .dot.ok { background: #3ce08c; }
-  .dot.bad { background: #e24b4a; }
-  .dot.warn { background: #f0b232; }
+  /* Mud Hut */
+  .mh-head { padding: 8px 0 0; }
+  .method { min-height: 72px; }
+  .method .row-sub b { color: var(--accent); font-weight: 700; }
+  .m-icon { width: 26px; height: 26px; flex-shrink: 0; fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .target { min-height: 0; gap: 6px; }
+  .source-row { display: flex; gap: 6px; }
+  .source-row .entry { flex: 1; min-width: 0; }
+  .sap { width: 34px; height: 34px; border-radius: 8px; flex-shrink: 0; display: flex; align-items: center; justify-content: center;
+         font-size: 13px; font-weight: 800; background: rgba(var(--fg-rgb),0.08); color: var(--dim); }
+  .absent { opacity: 0.45; }
+  .opt { cursor: pointer; }
+  .upd-row { align-items: flex-start; padding-top: 11px; padding-bottom: 11px; }
+  .upd-ver { font-size: 13px; margin-left: 4px; }
+  .upd-row .tag { margin-left: 6px; vertical-align: 1px; }
+  .upd-acts { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; flex-shrink: 0; }
 
-  footer { flex-shrink: 0; padding: 10px 22px; border-top: 1px solid rgba(255,255,255,0.06); display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: rgba(255,255,255,0.4); }
-
-  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
-
-  /* Preferences view */
-  .prefs { padding: 22px; max-width: 560px; display: flex; flex-direction: column; gap: 16px; }
-  .pref-group { background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.07); border-radius: 12px; padding: 16px 18px; }
-  .pref-label { font-size: 14px; font-weight: 600; color: #e8e8ec; margin-bottom: 4px; }
-  .pref-desc { font-size: 11.5px; color: rgba(255,255,255,0.45); line-height: 1.5; margin-bottom: 14px; }
-  .pref-row { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
-  .radio { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: rgba(255,255,255,0.8); cursor: pointer; }
-  .radio input { accent-color: #9a5cf5; }
-  .muted { color: rgba(255,255,255,0.4); }
-  /* Appearance / theme editor */
-  .theme-editor { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px 22px; margin-top: 14px; }
-  .theme-col-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.8px; color: rgba(255,255,255,0.35); margin-bottom: 7px; }
-  .swatch-row { display: flex; align-items: center; gap: 9px; font-size: 12px; color: rgba(255,255,255,0.75); margin-bottom: 6px; cursor: pointer; }
-  .swatch { width: 26px; height: 18px; padding: 0; border: 1px solid rgba(255,255,255,0.18); border-radius: 5px; background: none; cursor: pointer; }
-  .swatch::-webkit-color-swatch { border: none; border-radius: 4px; }
+  /* Preferences */
+  .linked { display: flex; flex-shrink: 0; border-radius: 8px; overflow: hidden; }
+  .linked .btn { border-radius: 0; }
+  .linked .btn + .btn { box-shadow: inset 1px 0 rgba(0,0,0,0.25); }
+  .linked .btn.on { background: var(--accent-bg); color: #fff; }
+  .theme-editor { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px 22px; }
+  .theme-col { display: flex; flex-direction: column; gap: 7px; }
+  .swatch-row { display: flex; align-items: center; gap: 10px; font-size: 13.5px; cursor: pointer; }
+  .swatch { width: 30px; height: 20px; padding: 0; border: none; border-radius: 6px; background: none; cursor: pointer;
+            box-shadow: 0 0 0 1px rgba(var(--fg-rgb),0.2); }
+  .swatch::-webkit-color-swatch { border: none; border-radius: 6px; }
   .swatch::-webkit-color-swatch-wrapper { padding: 0; }
-  .warn { color: #f0b84a; }
-  .ghost-btn { padding: 6px 12px; border-radius: 7px; border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.05); color: #e8e8ec; font-size: 12px; cursor: pointer; }
-  .ghost-btn:disabled { opacity: 0.4; cursor: default; }
-  .icon-grid { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-  .icon-card { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 88px; padding: 8px 6px; border-radius: 9px; border: 1px solid rgba(255,255,255,0.10); background: rgba(255,255,255,0.03); color: rgba(255,255,255,0.7); cursor: pointer; transition: border-color .12s, background .12s; }
-  .icon-card:hover { border-color: rgba(255,255,255,0.22); background: rgba(255,255,255,0.06); }
-  .icon-card.sel { border-color: #9a5cf5; background: rgba(154,92,245,0.12); color: #e8e8ec; }
+  .icon-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+  .icon-card { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 92px; padding: 9px 6px; border-radius: 10px;
+               border: none; background: var(--btn-bg); color: var(--fg); cursor: pointer;
+               transition: background-color .12s, box-shadow .12s; }
+  .icon-card:hover { background: var(--btn-hover); }
+  .icon-card.sel { box-shadow: inset 0 0 0 2px var(--accent-bg); background: rgba(var(--accent-rgb), 0.16); }
   .icon-card:disabled { opacity: 0.6; cursor: default; }
-  .icon-thumb { height: 22px; width: auto; border-radius: 4px; background: #2b2b2b; image-rendering: auto; }
-  .icon-thumb.placeholder { display: flex; align-items: center; justify-content: center; width: 66px; height: 22px; font-size: 12px; color: rgba(255,255,255,0.55); letter-spacing: 1px; }
-  .icon-card-label { font-size: 11px; text-align: center; line-height: 1.2; }
-
-  /* Mud Hut — install method picker */
-  .mh-methods { padding: 22px; display: flex; flex-direction: column; gap: 12px; max-width: 560px; }
-  .method-card { text-align: left; padding: 16px 18px; border-radius: 12px; cursor: pointer;
-    background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); color: inherit;
-    display: flex; flex-direction: column; gap: 5px; transition: background 0.12s, border-color 0.12s; }
-  .method-card:hover { background: rgba(255,255,255,0.06); border-color: rgba(49,168,255,0.4); }
-  .method-h { font-size: 14px; font-weight: 600; color: #f0f0f2; }
-  .method-d { font-size: 12.5px; color: rgba(255,255,255,0.6); line-height: 1.5; }
-  .method-d b { color: #8fd0ff; font-weight: 600; }
-  .link-back { align-self: flex-start; margin: 4px 0 14px; background: none; border: none;
-    color: rgba(255,255,255,0.6); font-size: 12.5px; cursor: pointer; padding: 0; }
-  .link-back:hover { color: #cfcfd4; }
-
-  /* Mud Hut — Adobe sign-in */
-  .mudhut { padding: 22px; }
-  .signin-card { max-width: 420px; margin: 8px auto; padding: 24px; border-radius: 12px;
-    background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08);
-    display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; }
-  .signin-h { font-size: 15px; font-weight: 600; color: #f0f0f2; }
-  .signin-d { font-size: 12.5px; color: rgba(255,255,255,0.6); line-height: 1.5; }
-  .primary { padding: 9px 18px; border-radius: 9px; border: 1px solid rgba(49,168,255,0.4);
-    background: rgba(49,168,255,0.16); color: #8fd0ff; font-size: 13px; font-weight: 600; cursor: pointer; }
-  .primary:hover { background: rgba(49,168,255,0.24); }
-
-  /* --- Mud Hut install wizard --- */
-  .install-stage { font-size: 12px; text-transform: capitalize; color: #8fd0ff; font-weight: 600; }
-  .install-msg { font-size: 11.5px; color: rgba(255,255,255,0.5); min-height: 1.2em;
-    max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .install-msg.install-wait { white-space: normal; color: #f2c374; line-height: 1.45; }
-  .progress { width: 100%; height: 8px; border-radius: 6px; overflow: hidden;
-    background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.08); }
-  .progress .bar { height: 100%; background: linear-gradient(90deg, #2f7fd6, #31a8ff);
-    transition: width 0.3s ease; }
-  .mh-target { display: flex; flex-direction: column; gap: 5px; width: 100%; text-align: left; }
-  .mh-target label { font-size: 11px; color: rgba(255,255,255,0.5); }
-  .mh-target input { width: 100%; box-sizing: border-box; padding: 7px 10px; border-radius: 8px;
-    border: 1px solid rgba(255,255,255,0.1); background: rgba(0,0,0,0.25); color: #cfcfd4; font-size: 12px; }
-  /* windows / offline — source picker row + apps-not-in-source rows */
-  .mh-source-row { display: flex; gap: 6px; width: 100%; }
-  .mh-source-row input { flex: 1; min-width: 0; box-sizing: border-box; padding: 7px 10px;
-    border-radius: 8px; border: 1px solid rgba(255,255,255,0.1); background: rgba(0,0,0,0.25);
-    color: #cfcfd4; font-size: 12px; }
-  .mh-source-row .ghost { flex-shrink: 0; }
-  .mh-source-row .ghost:disabled { opacity: 0.45; cursor: default; }
-  .mh-banner { width: 100%; box-sizing: border-box; margin: 0; text-align: left; }
-  .mh-app.absent { opacity: 0.4; cursor: default; }
-  .mh-app.absent:hover { background: rgba(255,255,255,0.03); border-color: rgba(255,255,255,0.08); }
-  .mh-applist { display: flex; flex-direction: column; gap: 6px; width: 100%; }
-  .mh-app { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left;
-    padding: 9px 12px; border-radius: 9px; cursor: pointer;
-    background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); color: #e8e8ea; }
-  .mh-app:hover { background: rgba(49,168,255,0.1); border-color: rgba(49,168,255,0.4); }
-  .mh-app-badge { font-size: 10px; font-weight: 700; letter-spacing: 0.5px; padding: 2px 6px;
-    border-radius: 5px; background: rgba(49,168,255,0.18); color: #8fd0ff; }
-  .mh-app-name { flex: 1; font-size: 13px; }
-  .mh-app-go { font-size: 11.5px; color: rgba(255,255,255,0.4); }
-  .mh-app:hover .mh-app-go { color: #8fd0ff; }
-  /* --- Prefixes tab ------------------------------------------------------------------ */
-  .plist { display: flex; flex-direction: column; gap: 10px; }
-  /* Narrow windows: the action row wraps below the prefix card once the card would get less than
-     its 300 px basis, and its buttons wrap among themselves when one line of them is wider than the
-     row (the .pref-row pattern). It used to stay on the card's line, never shrinking, and left the
-     card ~100-250 px at 1100 px and nothing at the 760 px minimum. */
-  .prow { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 13px 15px; border-radius: 11px;
-          border: 1px solid rgba(255,255,255,0.08); background: rgba(255,255,255,0.03); }
-  .prow.sel { border-color: rgba(255,255,255,0.28); background: rgba(255,255,255,0.06); }
-  .prow.bad { opacity: 0.6; }
-  .prow.ghost-row { background: transparent; border-style: dashed; }
-  .pmain { flex: 1 1 300px; min-width: 0; }
-  .pname { font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
-  .pname-edit { font-size: 13.5px; font-weight: 600; background: rgba(0,0,0,0.35); color: inherit;
-                border: 1px solid rgba(255,255,255,0.25); border-radius: 6px; padding: 3px 7px; width: 260px; }
-  .ppath { font-size: 11px; color: rgba(255,255,255,0.45); margin-top: 2px;
-           overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .papps { font-size: 10.5px; color: rgba(255,255,255,0.32); margin-top: 3px;
-           overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .pfonts { display: flex; align-items: center; gap: 7px; margin-top: 5px; font-size: 10.5px;
-            color: rgba(255,255,255,0.55); min-width: 0; }
-  .pfonts-label { color: rgba(255,255,255,0.32); font-size: 9.5px; letter-spacing: 0.05em;
-                  text-transform: uppercase; flex-shrink: 0; }
-  .pfonts-msg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .pacts { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
-  .pacts button { white-space: nowrap; }   /* a label never breaks inside its button ("Repair fonts") */
-  button.sm { padding: 5px 10px; font-size: 11.5px; }
-  button.danger:hover:not(:disabled) { color: #ff6b6b; border-color: rgba(255,107,107,0.4); }
-  .disc { margin-top: 18px; }
-  .disc-label { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.07em;
-                color: rgba(255,255,255,0.3); margin-bottom: 8px; }
-
-  /* --- first-run setup panel --------------------------------------------------------- */
-  .setup { max-width: 560px; padding: 26px; border-radius: 14px;
-           border: 1px solid rgba(255,255,255,0.1); background: rgba(255,255,255,0.03); }
-  .setup-title { font-size: 16px; font-weight: 700; margin-bottom: 8px; }
-  .setup-body { font-size: 12.5px; color: rgba(255,255,255,0.55); line-height: 1.55; }
-  .setup-body code { background: rgba(0,0,0,0.35); padding: 1px 6px; border-radius: 5px; font-size: 11.5px; }
-  .setup-actions { display: flex; gap: 9px; margin-top: 18px; }
-  .setup-found { margin-top: 22px; border-top: 1px solid rgba(255,255,255,0.07); padding-top: 15px; }
-  .setup-found-label { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.07em;
-                       color: rgba(255,255,255,0.3); margin-bottom: 8px; }
-  .found-row { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%;
-               text-align: left; padding: 9px 12px; margin-bottom: 6px; border-radius: 9px;
-               border: 1px solid rgba(255,255,255,0.08); background: rgba(255,255,255,0.02);
-               color: inherit; cursor: pointer; }
-  .found-row:hover { background: rgba(255,255,255,0.06); }
-  .found-name { font-size: 12.5px; font-weight: 600; }
-  .found-path { font-size: 10.5px; color: rgba(255,255,255,0.42); }
-
-  /* --- Adobe app updates ------------------------------------------------------------- */
-  .head-actions { display: flex; gap: 8px; align-items: center; }
-  .ghost.upd-all { border-color: rgba(239,159,39,0.35); color: #f2c374; background: rgba(239,159,39,0.08); }
-  .ghost:disabled { opacity: 0.45; cursor: default; }
-  .nav-count { display: inline-block; min-width: 16px; margin-left: 6px; padding: 0 5px; border-radius: 9px;
-               font-size: 10px; line-height: 16px; text-align: center; font-weight: 600;
-               background: rgba(239,159,39,0.2); color: #f2c374; }
-  .updv { max-width: 640px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
-  .updv-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-  .updv-quiet { font-size: 11.5px; color: rgba(255,255,255,0.45); line-height: 1.5; }
-  .updv-prefix { padding: 13px 15px; border-radius: 11px; border: 1px solid rgba(255,255,255,0.08);
-                 background: rgba(255,255,255,0.03); display: flex; flex-direction: column; gap: 8px; }
-  .updv-pname { font-size: 13.5px; font-weight: 600; }
-  .updv-ppath { font-size: 11px; font-weight: 400; color: rgba(255,255,255,0.4); margin-left: 6px; }
-  .updv-row { display: flex; align-items: center; gap: 12px; padding: 8px 0;
-              border-top: 1px solid rgba(255,255,255,0.05); }
-  .updv-main { flex: 1; min-width: 0; }
-  .updv-name { font-size: 12.5px; font-weight: 600; }
-  .updv-ver { font-weight: 400; color: rgba(255,255,255,0.4); margin-left: 4px; font-size: 11.5px; }
-  .updv-status { font-size: 11.5px; color: rgba(255,255,255,0.65); margin-top: 2px; }
-  .updv-pill { font-size: 10px; font-weight: 400; padding: 2px 7px; margin-left: 6px; border-radius: 20px;
-               background: rgba(255,255,255,0.06); color: rgba(255,255,255,0.5); border: 1px solid rgba(255,255,255,0.08); }
-  .updv-pill.ok { background: rgba(60,200,140,0.12); color: #6fe3b0; border-color: rgba(60,200,140,0.25); }
-  .updv-pill.warn { background: rgba(239,159,39,0.12); color: #f2c374; border-color: rgba(239,159,39,0.25); }
-  .updv-pill.bad { background: rgba(226,75,74,0.12); color: #ff9b9b; border-color: rgba(226,75,74,0.25); }
-  .updv-status.muted { color: rgba(255,255,255,0.4); }
-  .updv-note { font-size: 11px; color: rgba(255,255,255,0.5); margin-top: 3px; line-height: 1.45; }
-  .updv-note.warn { color: #f2c374; }
-  .updv-note.bad { color: #ff9b9b; }
-  .updv-acts { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; flex-shrink: 0; }
-  .updv-acts button { white-space: nowrap; }
-  .updv-all { display: flex; justify-content: flex-end; padding-top: 4px; }
-  .sel { user-select: text; -webkit-user-select: text; color: rgba(255,255,255,0.65); word-break: break-all; }
-  .signin-d.warn { color: #f0b84a; }
-  .pref-small { font-size: 12px; }
-  .speech-opt { display: flex; align-items: flex-start; gap: 8px; text-align: left; font-size: 12.5px; align-self: stretch;
-                color: rgba(255,255,255,0.85); cursor: pointer; line-height: 1.45; }
-  .speech-opt input { accent-color: #9a5cf5; margin-top: 3px; }
-  .speech-help { display: block; font-size: 11.5px; color: rgba(255,255,255,0.45); }
-
-  /* --- modal dialogs (close guard) --------------------------------------------------- */
-  .modal-back { position: fixed; inset: 0; z-index: 200; background: rgba(0,0,0,0.55);
-                display: flex; align-items: center; justify-content: center; padding: 24px; }
-  .modal { width: 100%; max-width: 440px; padding: 20px 22px; border-radius: 12px;
-           background: #17171c; border: 1px solid rgba(255,255,255,0.12);
-           box-shadow: 0 18px 48px -12px rgba(0,0,0,0.8);
-           display: flex; flex-direction: column; gap: 10px; }
-  .modal-h { font-size: 15px; font-weight: 600; color: #f0f0f2; }
-  .modal-p { font-size: 12.5px; color: rgba(255,255,255,0.7); line-height: 1.5; }
-  .modal-actions { display: flex; gap: 9px; margin-top: 8px; }
-  .linkish { background: none; border: none; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; }
-
-  .prov { margin-top: 7px; }
-  .prov-bar { height: 4px; border-radius: 3px; background: rgba(255,255,255,0.1); overflow: hidden; }
-  .prov-fill { height: 100%; background: rgba(255,255,255,0.6); transition: width 0.35s ease; }
-  .prov-msg { font-size: 10.5px; color: rgba(255,255,255,0.5); margin-top: 4px;
-              overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .icon-thumb { height: 22px; width: auto; border-radius: 4px; background: #2b2b2b; }
+  .icon-thumb.placeholder { display: flex; align-items: center; justify-content: center; width: 66px; height: 22px; font-size: 12px; color: var(--dim); letter-spacing: 1px; }
+  .icon-card-label { font-size: 12px; text-align: center; line-height: 1.2; }
+  .theme-picks { display: flex; gap: 12px; flex-wrap: wrap; }
+  .theme-pick { display: flex; flex-direction: column; align-items: center; gap: 7px; padding: 0; border: none;
+                background: none; color: var(--fg); cursor: pointer; }
+  .theme-prev { position: relative; width: 116px; height: 72px; border-radius: 10px; overflow: hidden;
+                box-shadow: 0 0 0 1px var(--border); transition: box-shadow 160ms ease; }
+  .theme-pick:hover .theme-prev { box-shadow: 0 0 0 2px var(--btn-hover); }
+  .theme-pick.sel .theme-prev { box-shadow: 0 0 0 3px var(--accent-bg); }
+  .tp-side { position: absolute; left: 0; top: 0; bottom: 0; width: 30px; filter: brightness(1.15); }
+  .tp-card { position: absolute; left: 40px; right: 10px; top: 14px; height: 22px; border-radius: 5px;
+             box-shadow: 0 0 0 1px rgba(127,127,127,0.18); }
+  .tp-accent { position: absolute; left: 40px; top: 46px; width: 36px; height: 12px; border-radius: 6px; background: var(--accent-bg); }
+  .theme-label { font-size: 13px; font-weight: 600; }
+  .theme-pick.sel .theme-label { color: var(--accent); }
+  .accents { display: flex; gap: 8px; flex-shrink: 0; }
+  .accent-pick { width: 26px; height: 26px; padding: 0; border: none; border-radius: 50%; background: var(--c);
+                 cursor: pointer; transition: transform 160ms var(--ease), box-shadow 160ms ease; }
+  .accent-pick:hover { transform: scale(1.12); }
+  .accent-pick.sel { box-shadow: 0 0 0 2px var(--window-bg), 0 0 0 4px var(--c); }
+  .piece { min-height: 44px; }
+  .check-row { display: flex; align-items: center; gap: 9px; font-size: 14px; cursor: pointer; }
+  .uninstall { background: rgba(192, 28, 40, 0.1); }
 </style>

@@ -85,29 +85,32 @@
 </div>
 
 <style>
-  .ud-back { position: fixed; inset: 0; z-index: 200; background: rgba(0,0,0,0.55);
-             display: flex; align-items: center; justify-content: center; padding: 24px; }
-  .ud { width: 100%; max-width: 460px; max-height: calc(100vh - 48px); overflow-y: auto;
-        padding: 20px 22px; border-radius: 12px; background: #17171c;
-        border: 1px solid rgba(255,255,255,0.12); box-shadow: 0 18px 48px -12px rgba(0,0,0,0.8);
-        display: flex; flex-direction: column; gap: 9px; color: #e8e8ec; }
-  .ud-title { font-size: 15px; font-weight: 600; color: #f0f0f2; margin-bottom: 2px; }
-  .ud-line { font-size: 12.5px; color: rgba(255,255,255,0.7); line-height: 1.5; }
-  .ud-line.muted { color: rgba(255,255,255,0.45); }
-  .ud-items { margin: 0; padding-left: 18px; font-size: 12.5px; color: #e8e8ec; line-height: 1.6; }
-  .ud-opt { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; color: rgba(255,255,255,0.85);
-            cursor: pointer; line-height: 1.45; margin-top: 2px; }
-  .ud-opt input { accent-color: #9a5cf5; margin-top: 3px; }
-  .ud-help { display: block; font-size: 11.5px; color: rgba(255,255,255,0.45); }
-  .ud-block { font-size: 12.5px; line-height: 1.5; padding: 9px 11px; border-radius: 8px;
-              background: rgba(239,159,39,0.10); border: 1px solid rgba(239,159,39,0.28); color: #f2c374; }
-  .ud-link { background: none; border: none; padding: 0; margin-left: 4px; color: #8fd0ff;
-             font-size: 12.5px; cursor: pointer; text-decoration: underline; }
-  .ud-actions { display: flex; gap: 9px; margin-top: 8px; }
-  .ud-primary { padding: 8px 16px; border-radius: 9px; border: 1px solid rgba(49,168,255,0.4);
-                background: rgba(49,168,255,0.16); color: #8fd0ff; font-size: 13px; font-weight: 600; cursor: pointer; }
-  .ud-primary:hover:not(:disabled) { background: rgba(49,168,255,0.24); }
-  .ud-ghost { padding: 8px 14px; border-radius: 9px; border: 1px solid rgba(255,255,255,0.16);
-              background: rgba(255,255,255,0.05); color: #e8e8ec; font-size: 12.5px; cursor: pointer; }
-  .ud-primary:disabled, .ud-ghost:disabled { opacity: 0.45; cursor: default; }
+  /* libadwaita's alert dialog (see app.css .dialog): heading, body, the choices, then the responses. */
+  .ud-back { position: fixed; inset: 0; z-index: 200; background: rgba(0,0,0,0.5); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px);
+             display: flex; align-items: center; justify-content: center; padding: 24px; animation: fade 160ms ease; }
+  .ud { width: 100%; max-width: 440px; max-height: calc(100vh - 48px); overflow-y: auto;
+        padding: 26px 24px 22px; border-radius: 16px; background: var(--dialog-bg);
+        box-shadow: 0 0 0 1px rgba(0,0,0,0.2), 0 12px 40px rgba(0,0,0,0.5);
+        display: flex; flex-direction: column; gap: 10px; color: var(--fg); animation: pop 240ms var(--ease); }
+  .ud-title { font-size: 19px; font-weight: 800; text-align: center; margin-bottom: 2px; }
+  .ud-line { font-size: 14px; color: rgba(var(--fg-rgb),0.8); line-height: 1.5; }
+  .ud-line.muted { color: var(--dim); }
+  .ud-items { margin: 0; padding: 10px 14px 10px 30px; font-size: 14px; line-height: 1.6; border-radius: 10px;
+              background: rgba(var(--fg-rgb),0.06); }
+  .ud-opt { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; cursor: pointer; line-height: 1.45;
+            margin-top: 2px; padding: 10px 12px; border-radius: 10px; background: rgba(var(--fg-rgb),0.06); }
+  .ud-opt input { accent-color: var(--accent-bg); width: 17px; height: 17px; margin: 1px 0 0; flex-shrink: 0; }
+  .ud-help { display: block; font-size: 12.5px; color: var(--dim); margin-top: 2px; }
+  .ud-block { font-size: 13.5px; line-height: 1.5; padding: 10px 12px; border-radius: 10px;
+              background: rgba(205,147,9,0.18); color: #ffe2a8; }
+  .ud-link { background: none; border: none; padding: 0; margin-left: 4px; color: var(--accent);
+             font-size: 13.5px; cursor: pointer; text-decoration: underline; }
+  .ud-actions { display: flex; gap: 10px; margin-top: 12px; }
+  .ud-primary, .ud-ghost { flex: 1; min-height: 40px; padding: 8px 14px; border: none; border-radius: 10px;
+                           font-size: 14px; font-weight: 700; cursor: pointer; transition: background-color 160ms ease; }
+  .ud-primary { background: var(--accent-bg); color: #fff; }
+  .ud-primary:hover:not(:disabled) { background: var(--accent-bg-hover); }
+  .ud-ghost { background: var(--btn-bg); color: var(--fg); }
+  .ud-ghost:hover:not(:disabled) { background: var(--btn-hover); }
+  .ud-primary:disabled, .ud-ghost:disabled { opacity: 0.5; cursor: default; }
 </style>

@@ -1,8 +1,7 @@
 <script>
-  import { t, tr } from "$lib/i18n";
-  // One app widget — a per-app instance of the original Premiere card. Same
-  // markup/interactions; self-contained launch state; tinted to the app's brand
-  // color via --acrgb. Wired to the generic per-app command surface.
+  import { tr } from "$lib/i18n";
+  // One app: a libadwaita-style card (icon, name, Launch on the right; status tags, notes and update
+  // progress below). Self-contained launch state, tinted to the app's brand colour via --ac/--acrgb. Wired to the generic per-app commands.
   import { launchApp, isAppAlive, cleanExitApp, forceQuitApp, adoptApp } from "$lib/api.js";
   import { onDestroy } from "svelte";
   import LogWindow from "$lib/LogWindow.svelte";
@@ -159,7 +158,7 @@
   // only when its button could: not while launching, updating or streaming a log.
   const menuBlocked = $derived(!running && (busy || launchLocked || logLive));
   function onContextMenu(e) {
-    if (e.target?.closest?.(".sel, input, textarea, code")) return;
+    if (e.target?.closest?.(".selectable, input, textarea, code")) return;
     e.preventDefault();
     if (menuBlocked) return;
     menuAnchor = { kind: "point", x: e.clientX, y: e.clientY };
@@ -207,198 +206,168 @@
 
 <svelte:window onpointerdown={onWindowPointerDown} onkeydown={onWindowKeydown} />
 
-<article class="card" style="--acrgb: {acrgb}; --ac: {app.accent};" oncontextmenu={onContextMenu}>
-  <div class="card-head" bind:this={headEl}>
-    {#if app.icon}
-      <img class="badge-img" src={app.icon} alt={app.name} />
-    {:else}
-      <div class="badge">{badge}</div>
+{#snippet launchButton()}
+  <div class="launch-wrap">
+    <button class="btn suggested pill {buttonClass}" class:locked={launchLocked}
+            onclick={onButtonClick} disabled={busy || launchLocked} bind:this={primaryEl}
+            title={launchLocked ? uv.launchLock : running ? $tr("Running. Click for Force quit") : $tr("Start {name}", { name: app.name })}>
+      {#if running}<span class="run-dot"></span>{/if}
+      {#if busy}<span class="spinner"></span>{/if}
+      <span>{buttonLabel}</span>
+      {#if busy}<span class="launch-progress" style="width: {progress * 100}%"></span>{/if}
+    </button>
+    {#if !running}
+      <button class="btn pill more-btn" title={$tr("More options")} aria-label={$tr("More options")} bind:this={moreEl}
+              aria-haspopup="menu" aria-expanded={menuOpen} disabled={menuBlocked} onclick={() => toggleMenu(moreEl)}>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6.5 8 10.5 12 6.5" /></svg></button>
     {/if}
-    <div class="head-text">
-      <div class="app-name">{app.name}</div>
-      <div class="app-ver">{app.kind === "program" ? $tr("Windows program") : app.version ? `${app.version} · GPU` : "GPU"}</div>
-    </div>
-  </div>
-
-
-  <div class="pills">
-    {#if info}
-      <!-- `valid` only says the prefix exists (drive_c and a user folder); health is doctor's,
-           in the sidebar. -->
-      <span class="pill {info.valid ? 'ok' : 'bad'}">{info.valid ? $tr("Prefix valid") : $tr("Invalid prefix")}</span>
-      <!-- The display-fix state comes from Premiere's own preferences file, so it means nothing
-           on any other card. Not applied yet is normal before Premiere's first launch: the fix
-           is applied before every launch, so this is not a warning. Premiere 2026 has no fix to
-           apply (it runs on Adobe's own DirectX display): the CLI sends display_fix_needed false
-           and there is no pill. -->
-      {#if app.id === "premiere" && info.display_fix_needed !== false}
-        <span class="pill {info.display_fix_applied ? 'ok' : ''}"
-              title={$tr('Applied automatically before Premiere launches')}>{info.display_fix_applied ? $tr("Display fix") : $tr("Display fix pending")}</span>
-      {/if}
-    {:else}
-      <span class="pill">{$tr('Not checked')}</span>
-    {/if}
-    {#each uv.pills as p}
-      <span class="pill {p.cls}" title={p.title ?? ""}>{p.text}</span>
-    {/each}
-    {#if running}
-      {#if step.detail?.display}
-        {#if step.detail.display === "wayland"}
-          <span class="pill ok">Wayland</span>
-        {:else if step.detail.display === "x11"}
-          <span class="pill warn">X11</span>
+    {#if menuOpen}
+      <div class="popover launch-menu" bind:this={menuEl} style={menuStyle}>
+        {#if running}
+          {#if logOpen && logHidden}
+            <button class="popover-item" onclick={() => { menuOpen = false; logHidden = false; }}>{$tr("Show log")}</button>
+          {/if}
+          <button class="popover-item danger" onclick={onForceQuit}>{$tr("Force quit {name}", { name: app.name })}</button>
+        {:else}
+          <button class="popover-item" onclick={openLogWindow}>{$tr("Launch with log…")}</button>
+          {#if removeRow}
+            <button class="popover-item danger" onclick={openRemove}>{$tr("Remove…")}</button>
+          {/if}
         {/if}
-      {/if}
-      {#if step.detail && step.detail.neutron_wine === false}
-        <span class="pill bad" title={$tr('Neutron wine not found — playback/HiDPI fixes are inactive')}>{$tr('⚠ Neutron wine missing')}</span>
-      {/if}
+      </div>
     {/if}
   </div>
+{/snippet}
 
-  {#if error}<div class="card-err">{error}</div>{/if}
+{#snippet updateButton()}
+  {#if uv.button}
+    <button class="btn warning pill sm-pill" disabled={uv.button.disabled}
+            title={uv.button.reason ?? ""}
+            onclick={() => onupdate?.(uv.button.action, urow)}>{uv.button.label}</button>
+  {/if}
+{/snippet}
+
+{#snippet tags()}
+  {#if info}
+    <!-- `valid` only says the prefix exists (drive_c and a user folder); health is doctor's, in the
+         Debug menu. -->
+    <span class="tag {info.valid ? 'ok' : 'bad'}">{info.valid ? $tr("Prefix valid") : $tr("Invalid prefix")}</span>
+    <!-- The display-fix state comes from Premiere's own preferences file, so it means nothing on any other
+         card. Not applied yet is normal before Premiere's first launch: the fix is applied before every
+         launch, so this is not a warning. Premiere 2026 has no fix to apply (it runs on Adobe's own DirectX
+         display): the CLI sends display_fix_needed false and there is no tag. -->
+    {#if app.id === "premiere" && info.display_fix_needed !== false}
+      <span class="tag {info.display_fix_applied ? 'ok' : ''}"
+            title={$tr("Applied automatically before Premiere launches")}>{info.display_fix_applied ? $tr("Display fix") : $tr("Display fix pending")}</span>
+    {/if}
+  {:else}
+    <span class="tag">{$tr("Not checked")}</span>
+  {/if}
+  {#each uv.pills as p}
+    <span class="tag {p.cls}" title={p.title ?? ""}>{p.text}</span>
+  {/each}
+  {#if running}
+    {#if step.detail?.display === "wayland"}
+      <span class="tag ok">Wayland</span>
+    {:else if step.detail?.display === "x11"}
+      <span class="tag warn">X11</span>
+    {/if}
+    {#if step.detail && step.detail.neutron_wine === false}
+      <span class="tag bad" title={$tr("Neutron wine not found — playback/HiDPI fixes are inactive")}>{$tr("⚠ Neutron wine missing")}</span>
+    {/if}
+  {/if}
+{/snippet}
+
+{#snippet notes()}
+  {#if error}<div class="note bad">{error}</div>{/if}
   <!-- Neutron runs on X11 sessions (Linux Mint's default); X11 support is experimental (his call, 2026-10-28). -->
   {#if running && step.detail?.display === "x11"}
-    <div class="card-note warn">{$tr('X11 session: X11 support is experimental, and Neutron\'s Wayland fixes are off.')}</div>
+    <div class="note warn">{$tr("X11 session: X11 support is experimental, and Neutron's Wayland fixes are off.")}</div>
   {/if}
-
   {#if uv.progress}
     <div class="upd">
-      <div class="upd-bar">
-        <div class="upd-fill" class:indet={uv.progress.pct === null}
-             style="width: {uv.progress.pct ?? 100}%"></div>
-      </div>
-      {#if uv.progress.text}<div class="upd-msg" class:upd-wait={uv.progress.waiting}>{uv.progress.text}</div>{/if}
-      {#if uv.progress.detail}<div class="upd-msg upd-detail">{uv.progress.detail}</div>{/if}
+      <div class="progress"><div class:indet={uv.progress.pct === null} style="width: {uv.progress.pct ?? 100}%"></div></div>
+      {#if uv.progress.text}<div class="note ellipsis" class:wrap={uv.progress.waiting} class:warn={uv.progress.waiting}>{uv.progress.text}</div>{/if}
+      {#if uv.progress.detail}<div class="note">{uv.progress.detail}</div>{/if}
     </div>
   {/if}
-  {#if uv.note}<div class="card-note {uv.noteCls}">{uv.note}</div>{/if}
-  {#if uv.log}<div class="card-log">{$tr('Log:')} <span class="sel">{uv.log}</span></div>{/if}
+  {#if uv.note}<div class="note {uv.noteCls}">{uv.note}</div>{/if}
+  {#if uv.log}<div class="note">{$tr("Log:")} <span class="selectable">{uv.log}</span></div>{/if}
+  <!-- Another app in this prefix is updating: say why Launch is grey, not just in a tooltip. -->
+  {#if lockNote}<div class="note">{lockNote}</div>{/if}
+  {#if reasonNote}<div class="note">{reasonNote}</div>{/if}
+{/snippet}
 
-  <div class="actions">
-    <div class="launch-wrap">
-      <button class="primary {buttonClass}" class:locked={launchLocked} onclick={onButtonClick} bind:this={primaryEl}
-              disabled={busy || launchLocked} title={launchLocked ? uv.launchLock : ""}>
-        {#if running}<span class="run-dot"></span>{/if}
-        <span class="btn-label">{buttonLabel}</span>
-        {#if busy}<span class="progress" style="width: {progress * 100}%"></span>{/if}
-      </button>
-      {#if running && menuOpen}
-        <div class="menu" bind:this={menuEl} style={menuStyle}>
-          {#if logOpen && logHidden}
-            <button class="menu-item" onclick={() => { menuOpen = false; logHidden = false; }}>{$tr("Show log")}</button>
-          {/if}
-          <button class="menu-item danger" onclick={onForceQuit}>{$tr("Force quit {name}", { name: app.name })}</button>
-        </div>
-      {:else if !running && menuOpen}
-        <div class="menu" bind:this={menuEl} style={menuStyle}>
-          <button class="menu-item" onclick={openLogWindow}>{$tr("Launch with log…")}</button>
-          {#if removeRow}
-            <button class="menu-item danger" onclick={openRemove}>{$tr("Remove…")}</button>
-          {/if}
-        </div>
+  <article class="boxed-list app-card" style="--acrgb: {acrgb}; --ac: {app.accent};" oncontextmenu={onContextMenu}>
+    <div class="row">
+      {#if app.icon}
+        <img class="badge-img" src={app.icon} alt="" />
+      {:else}
+        <div class="badge">{badge}</div>
       {/if}
+      <div class="row-main" bind:this={headEl}>
+        <div class="row-title">{app.name}</div>
+        <div class="row-sub">{app.kind === "program" ? $tr("Windows program") : app.version ? `${app.version} · GPU` : "GPU"}</div>
+      </div>
+      <div class="row-suffix">
+        {@render updateButton()}
+        {@render launchButton()}
+      </div>
     </div>
-    {#if !running}
-      <button class="more-btn" title={$tr("More options")} aria-label={$tr("More options")} bind:this={moreEl}
-              disabled={menuBlocked} onclick={() => toggleMenu(moreEl)}>▾</button>
-    {/if}
-    {#if uv.button}
-      <button class="update-btn" disabled={uv.button.disabled}
-              title={uv.button.reason ?? ""}
-              onclick={() => onupdate?.(uv.button.action, urow)}>{uv.button.label}</button>
-    {/if}
-  </div>
-  {#if lockNote}
-    <!-- Another app in this prefix is updating: say why Launch is grey, not just in a tooltip. -->
-    <div class="card-note lock-note">{lockNote}</div>
-  {/if}
-  {#if reasonNote}
-    <div class="card-note">{reasonNote}</div>
-  {/if}
+    <div class="row vertical details">
+      <div class="tags">{@render tags()}</div>
+      {@render notes()}
+    </div>
+  </article>
+
   {#if logOpen}
     {#key logKey}
-    <LogWindow {app} {prefix} hidden={logHidden}
-               onstart={() => { logLive = true; busy = true; action = "launch"; error = null; }}
-               onlaunched={onLogLaunched}
-               onended={() => { logLive = false; busy = false; action = null; logHidden = false; }}
-               onhide={() => (logHidden = true)}
-               onclose={() => { logOpen = false; logHidden = false; }} />
+      <LogWindow {app} {prefix} hidden={logHidden}
+                 onstart={() => { logLive = true; busy = true; action = "launch"; error = null; }}
+                 onlaunched={onLogLaunched}
+                 onended={() => { logLive = false; busy = false; action = null; logHidden = false; }}
+                 onhide={() => (logHidden = true)}
+                 onclose={() => { logOpen = false; logHidden = false; }} />
     {/key}
   {/if}
-</article>
 
 <style>
-  /* Copied verbatim from the original Premiere card, with the hardcoded purple
-     (rgba(154,92,245,…) / #9a5cf5 / #c9a4ff) replaced by the per-app --acrgb/--ac. */
-  /* touch to force HMR CSS re-injection on cold tauri-dev start (dev-only bug) */
-  .card { border-radius: 14px; padding: 14px; background: linear-gradient(155deg, rgba(var(--acrgb),0.16), #14141aF5); border: 1px solid color-mix(in srgb, rgb(var(--acrgb)) 30%, #000); }
-  .card-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
-  .head-text { flex: 1; min-width: 0; }
-  /* Real extracted app logo (lowest-ID exe icon via icoutils); monogram fallback below. */
-  .badge-img { width: 38px; height: 38px; border-radius: 9px; object-fit: contain; flex-shrink: 0; }
-  /* Authentic Adobe CC app-icon look: dark brand-tinted square + glowing brand monogram. */
-  .badge { width: 38px; height: 38px; border-radius: 9px;
-    background: linear-gradient(145deg, rgba(var(--acrgb),0.30), #0d0d12);
-    border: 1px solid rgba(var(--acrgb),0.55);
-    box-shadow: inset 0 0 12px -4px rgba(var(--acrgb),0.55);
-    display: flex; align-items: center; justify-content: center;
-    color: var(--ac); font-weight: 700; font-size: 15px; letter-spacing: 0.3px; }
-  .app-name { font-size: 14px; font-weight: 600; }
-  .app-ver { font-size: 10.5px; color: rgba(255,255,255,0.4); }
+  .badge-img { width: 40px; height: 40px; border-radius: 9px; object-fit: contain; flex-shrink: 0; }
+  /* Adobe's app-icon look: a dark square in the app's own colour, its two letters in that colour. */
+  .badge { width: 40px; height: 40px; border-radius: 9px; flex-shrink: 0; display: flex; align-items: center;
+           justify-content: center; font-weight: 800; font-size: 17px; color: var(--ac);
+           background: color-mix(in srgb, var(--ac) 14%, #0c0c14); box-shadow: inset 0 0 0 1.5px var(--ac); }
+  .details { min-height: 0; padding-top: 8px; padding-bottom: 11px; }
+  .tags { display: flex; gap: 6px; flex-wrap: wrap; }
 
-  .pills { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
-  .pill { font-size: 10px; padding: 3px 8px; border-radius: 20px; background: rgba(255,255,255,0.06); color: rgba(255,255,255,0.45); border: 1px solid rgba(255,255,255,0.08); }
-  .pill.ok { background: rgba(60,200,140,0.12); color: #6fe3b0; border-color: rgba(60,200,140,0.25); }
-  .pill.warn { background: rgba(239,159,39,0.12); color: #f2c374; border-color: rgba(239,159,39,0.25); }
-  .pill.bad { background: rgba(226,75,74,0.12); color: #ff9b9b; border-color: rgba(226,75,74,0.25); }
-  .pill.pulse { animation: pulse 1.6s infinite; }
-
-  .card-err { font-size: 10.5px; color: #ff9b9b; margin-bottom: 10px; word-break: break-word; }
-
-  .actions { display: flex; gap: 8px; }
-  .launch-wrap { position: relative; flex: 1; }
-  .primary { position: relative; overflow: hidden; width: 100%; padding: 9px 0; border-radius: 9px; border: none; cursor: pointer; font-size: 12.5px; font-weight: 600; color: #fff; background: rgba(var(--acrgb),0.8); display: flex; align-items: center; justify-content: center; gap: 8px; }
-  .btn-label { position: relative; z-index: 1; }
-  .progress { position: absolute; left: 0; bottom: 0; height: 3px; background: rgba(255,255,255,0.55); border-radius: 0 2px 2px 0; transition: width 0.4s ease; z-index: 0; }
-  .primary:disabled { opacity: 0.7; cursor: default; }
+  .launch-wrap { position: relative; display: flex; gap: 6px; align-items: center; }
+  .launch-wrap .btn { position: relative; overflow: hidden; min-width: 104px;
+                      background: rgb(var(--acrgb)); color: #10102a; }
+  .launch-wrap .btn:hover:not(:disabled) { background: color-mix(in srgb, rgb(var(--acrgb)) 85%, white); }
+  .launch-wrap .btn.running { background: rgba(38, 162, 105, 0.25); color: var(--success); }
+  .launch-wrap .btn.running:hover:not(:disabled) { background: rgba(38, 162, 105, 0.35); }
+  .launch-wrap .btn.failed { background: var(--warning-bg); color: #1d1400; }
   /* Locked while another app in the prefix updates: plainly grey, so it never reads as clickable. */
-  .primary.locked { background: rgba(255,255,255,0.08); color: rgba(255,255,255,0.42); opacity: 1; }
-  .primary.running { background: rgba(60,200,140,0.22); color: #6fe3b0; cursor: pointer; }
-  .primary.failed { background: rgba(239,159,39,0.85); }
-  .run-dot { width: 7px; height: 7px; border-radius: 50%; background: #3ce08c; animation: pulse 1.6s infinite; z-index: 1; }
-
+  .launch-wrap .btn.locked { background: var(--btn-bg); color: var(--faint); opacity: 1; }
+  .launch-wrap .btn:disabled { opacity: 0.75; }
+  .launch-wrap .spinner { width: 15px; height: 15px; border-color: rgba(0,0,0,0.2); border-top-color: currentColor; }
+  .launch-progress { position: absolute; left: 0; bottom: 0; height: 3px; background: rgba(var(--fg-rgb),0.7);
+                     border-radius: 0 2px 2px 0; transition: width 0.4s ease; }
+  .run-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--success); animation: pulse 1.6s infinite; }
+  /* The menu beside Launch ("Launch with log…", "Remove…"); right-clicking the card opens it too. */
+  .launch-wrap .btn.more-btn { min-width: 0; width: 40px; padding: 0; justify-content: center; background: var(--btn-bg); color: var(--fg); }
+  .launch-wrap .btn.more-btn:hover:not(:disabled) { background: var(--hover); }
+  .more-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
   /* Placed in window coordinates by menu-place.js (left/top set inline); hidden until measured. */
-  .menu { position: fixed; left: 0; top: 0; min-width: 170px; width: max-content; max-width: calc(100vw - 16px); box-sizing: border-box; background: #1a1a20; border: 1px solid rgba(255,255,255,0.1); border-radius: 9px; padding: 4px; z-index: 10; box-shadow: 0 8px 24px -8px rgba(0,0,0,0.7); }
-  .menu-item { width: 100%; padding: 8px 10px; border-radius: 6px; border: none; background: transparent; color: #e8e8ec; font-size: 12px; text-align: left; cursor: pointer; }
-  .menu-item:hover { background: rgba(255,255,255,0.06); }
-  .menu-item.danger { color: #ff9b9b; }
-  .menu-item.danger:hover { background: rgba(226,75,74,0.14); }
+  .launch-menu { position: fixed; left: 0; top: 0; right: auto; bottom: auto; min-width: 180px; width: max-content;
+                 max-width: calc(100vw - 16px); animation: none; }
+  .sm-pill { padding: 5px 16px; min-height: 34px; }
 
-  /* Adobe app update: progress, outcome note, log path, and the button beside Launch. */
-  .upd { margin-bottom: 10px; }
-  .upd-bar { height: 4px; border-radius: 3px; background: rgba(255,255,255,0.1); overflow: hidden; }
-  .upd-fill { height: 100%; background: rgba(var(--acrgb),0.85); transition: width 0.4s ease; }
-  .upd-fill.indet { opacity: 0.5; animation: pulse 1.6s infinite; }
-  .upd-msg { font-size: 10.5px; color: rgba(255,255,255,0.5); margin-top: 4px;
-             overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .upd-detail { white-space: normal; }   /* sizes and time left: wrap rather than lose the end */
-  .upd-wait { white-space: normal; color: #f2c374; line-height: 1.45; }   /* "… Close After Effects to finish." */
-  .card-note { font-size: 10.5px; color: rgba(255,255,255,0.55); margin-bottom: 10px; line-height: 1.45; }
-  .card-note.warn { color: #f2c374; }
-  .card-note.bad { color: #ff9b9b; }
-  .card-note.lock-note { margin: 8px 0 0; }
-  .card-log { font-size: 10px; color: rgba(255,255,255,0.4); margin: -6px 0 10px; word-break: break-all; }
-  .card-log .sel { user-select: text; -webkit-user-select: text; color: rgba(255,255,255,0.6); }
-  /* 8px + a 1px border = Launch's 9px with none, so the two buttons line up. */
-  .update-btn { flex-shrink: 0; padding: 8px 12px; border-radius: 9px; cursor: pointer; font-size: 12.5px; font-weight: 600;
-                border: 1px solid rgba(239,159,39,0.35); background: rgba(239,159,39,0.12); color: #f2c374; }
-  .update-btn:hover:not(:disabled) { background: rgba(239,159,39,0.2); }
-  .update-btn:disabled { opacity: 0.5; cursor: default; }
-  /* The menu beside Launch ("Launch with log…", "Remove…"): the update button's geometry, neutral like a ghost button. */
-  .more-btn { flex-shrink: 0; padding: 8px 11px; border-radius: 9px; cursor: pointer; font-size: 12.5px;
-              border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.05); color: #e8e8ec; }
-  .more-btn:hover:not(:disabled) { background: rgba(255,255,255,0.1); }
-  .more-btn:disabled { opacity: 0.5; cursor: default; }
+  .upd { display: flex; flex-direction: column; gap: 5px; }
+  .note { font-size: 12.5px; line-height: 1.45; color: var(--dim); overflow-wrap: anywhere; }
+  .note.ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .note.wrap { white-space: normal; }
+  .note.warn { color: var(--warning); }
+  .note.bad { color: var(--error); }
 
-  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
 </style>

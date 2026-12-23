@@ -24,55 +24,52 @@
   });
 </script>
 
-<div class="sp">
-  <div class="sp-lead">{$tr('Neutron was made for free, and every donation helps keep the project alive and in development.')}</div>
+<div class="clamp">
+  <div class="status-page sp-head">
+    <div class="big-glyph enter">♥</div>
+    <div class="title-1 enter-1">{$tr("Support Neutron")}</div>
+    <div class="body enter-1">{$tr("Neutron was made for free, and every donation helps keep the project alive and in development.")}</div>
+  </div>
 
-  <div class="sp-ways">
+  <div class="boxed-list enter-2">
     {#each WAYS as w}
-      <div class="sp-card">
-        <div class="sp-name">{w.name}</div>
-        <div class="sp-body">{$tr(w.body)}</div>
-        <button class="sp-primary" onclick={() => open(w.url)}>{$tr(w.label)}</button>
+      <div class="row">
+        <div class="row-main">
+          <div class="row-title">{w.name}</div>
+          <div class="row-sub">{$tr(w.body)}</div>
+        </div>
+        <button class="btn suggested pill sp-btn" onclick={() => open(w.url)}>{$tr(w.label)}</button>
       </div>
     {/each}
   </div>
 
-  <div class="sp-card">
-    <div class="sp-name">{$tr('Studios and companies')}</div>
-    <div class="sp-body">
-      {$tr('For businesses that want to sponsor the project, or get in touch about funding a specific part of its development. Put')}
-      <b>NEUTRON</b> {$tr('or')} <b>COLLIDER</b>{$tr(' in the subject line so it reaches the right place. Bug reports go to GitHub Issues, not this address.')}
+  <section class="group enter-3">
+    <div class="group-head"><div>
+      <div class="group-title">{$tr("Studios and companies")}</div>
+      <div class="group-desc">
+        {$tr("For businesses that want to sponsor the project, or get in touch about funding a specific part of its development. Put")} <b>NEUTRON</b> {$tr("or")} <b>COLLIDER</b>{$tr(" in the subject line so it reaches the right place. Bug reports go to GitHub Issues, not this address.")}
+      </div>
+    </div></div>
+    <div class="boxed-list">
+      <button class="row activatable" onclick={() => open(STUDIOS)}>
+        <div class="row-main"><div class="row-title">contact@neutronproject.org</div></div>
+        <svg class="chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+      </button>
     </div>
-    <button class="sp-ghost" onclick={() => open(STUDIOS)}>contact@neutronproject.org</button>
-  </div>
+  </section>
 
-  <div class="sp-foot">
+  <div class="sp-foot dim">
     <span>Collider{version ? ` ${version}` : ""}</span>
-    <span class="sep">·</span>
-    <button class="sp-link" onclick={() => open(SITE)}>neutronproject.org</button>
-    <span class="sep">·</span>
-    <button class="sp-link" onclick={() => open(BUG_FORM)}>{$tr('Report a problem')}</button>
+    <span>·</span>
+    <button class="link" onclick={() => open(SITE)}>neutronproject.org</button>
+    <span>·</span>
+    <button class="link" onclick={() => open(BUG_FORM)}>{$tr("Report a problem")}</button>
   </div>
 </div>
 
 <style>
-  .sp { padding: 18px 22px 24px; max-width: 760px; display: flex; flex-direction: column; gap: 14px; }
-  .sp-lead { font-size: 13.5px; line-height: 1.55; color: rgba(255,255,255,0.75); }
-  .sp-ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
-  .sp-card { padding: 14px 16px; border-radius: 11px; background: rgba(255,255,255,0.035);
-             border: 1px solid rgba(255,255,255,0.08); display: flex; flex-direction: column; gap: 8px; }
-  .sp-name { font-size: 13.5px; font-weight: 600; color: #f0f0f2; }
-  .sp-body { font-size: 12.5px; line-height: 1.5; color: rgba(255,255,255,0.6); flex: 1; }
-  .sp-body b { color: rgba(255,255,255,0.8); font-weight: 600; }
-  .sp-primary { align-self: flex-start; padding: 8px 16px; border-radius: 9px; border: 1px solid rgba(49,168,255,0.4);
-                background: rgba(49,168,255,0.16); color: #8fd0ff; font-size: 13px; font-weight: 600; cursor: pointer; }
-  .sp-primary:hover { background: rgba(49,168,255,0.24); }
-  .sp-ghost { align-self: flex-start; padding: 8px 14px; border-radius: 9px; border: 1px solid rgba(255,255,255,0.16);
-              background: rgba(255,255,255,0.05); color: #e8e8ec; font-size: 12.5px; cursor: pointer; }
-  .sp-ghost:hover { background: rgba(255,255,255,0.09); }
-  .sp-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11.5px;
-             color: rgba(255,255,255,0.4); margin-top: 4px; }
-  .sp-link { background: none; border: none; padding: 0; color: rgba(255,255,255,0.55); font-size: 11.5px;
-             cursor: pointer; text-decoration: underline; }
-  .sp-link:hover { color: #8fd0ff; }
+  .sp-head { padding: 12px 0 0; }
+  .sp-head .big-glyph { font-size: 44px; }
+  .sp-btn { padding: 6px 18px; min-height: 34px; font-size: 13.5px; }
+  .sp-foot { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
 </style>

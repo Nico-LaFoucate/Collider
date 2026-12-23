@@ -98,6 +98,30 @@ export async function pluginsFolders(prefix) {
   return await invoke("plugins_folders", { prefix });
 }
 
+/** Plugins tab: what a picked or dropped folder holds -- {items: [{path, how: "cep"|"neutron"}], skipped: [paths]}.
+ *  Extension folders (CSXS/manifest.xml) go to pluginsInstallCepFolder, the rest to pluginsInstall. */
+export async function pluginsExpand(path) {
+  return await invoke("plugins_expand", { path });
+}
+
+/** Plugins tab: copy an unpacked extension panel folder into the prefix and turn PlayerDebugMode on;
+ *  resolves to one verdict shaped like pluginsInstall's ({file, ok, type, to|reason, replaced, note}). */
+export async function pluginsInstallCepFolder(prefix, folder) {
+  return await invoke("plugins_install_cep_folder", { prefix, folder });
+}
+
+/** Plugins tab → Remove: one plugin file or folder (an entry right inside one of the prefix's plugin folders) to the
+ *  Trash -- {ok, name, to: "trash"|folder}. */
+export async function pluginsRemove(prefix, path) {
+  return await invoke("plugins_remove", { prefix, path });
+}
+
+/** Plugins tab → Remove on an "Other programs" row: run that program's own uninstaller in the prefix and wait for it
+ *  -- {ok, name, how: "neutron"|"uninstaller"}. */
+export async function programUninstall(prefix, name) {
+  return await invoke("program_uninstall", { prefix, name });
+}
+
 /** Install plugin files/folders/.zxp/vendor installers; resolves to {ok, installed: [per-file], note}.
  *  `app` names the app a script (.jsx/.jsxbin) is for. Waits for a vendor installer to finish. */
 export async function pluginsInstall(prefix, files, app = null) {
@@ -336,6 +360,12 @@ export async function removeAdobeApp({ app, prefix, version = null, dryRun = fal
 
 /** Open a link (https: or mailto:) in the desktop's browser or mail app. Goes through Rust so the
  *  browser gets an activation token from this window and comes to the front (Collider#3). */
+/** Preferences → Neutron → "Check for updates": the installed pieces against their latest releases, changing
+ *  nothing -- {ok, updates, pieces: [{id, name, installed, latest, status: update|current|newer|missing|unknown, error?}]}. */
+export async function checkNeutronUpdates() {
+  return await invoke("check_neutron_updates");
+}
+
 // A folder chosen in GTK's folder dialog, or null when cancelled. Not the dialog plugin's open(): see
 // src-tauri/src/core/folder_picker.rs (a typed path got an extra letter from GTK's inline completion).
 export async function chooseFolder(title) {

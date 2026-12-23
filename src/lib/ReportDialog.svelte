@@ -1,6 +1,6 @@
 <script>
   import { tr } from "$lib/i18n";
-  // "Copy details" from the sidebar: the text of `neutron report` for the selected prefix, shown so it
+  // "Copy details" from the Debug menu: the text of `neutron report` for the selected prefix, shown so it
   // can be read before it is posted, and put on the clipboard. The CLI collects it and replaces the
   // personal details; this dialog only shows and copies it.
   import { onMount, tick } from "svelte";
@@ -59,7 +59,7 @@
     {#if loading}
       <div class="rd-line muted">{$tr('Collecting the details…')}</div>
     {:else if error}
-      <div class="rd-warn">⚠ {error}</div>
+      <div class="rd-warn">{error}</div>
     {:else}
       <textarea class="rd-text" readonly bind:this={area} value={text} spellcheck="false"></textarea>
       {#if copied}
@@ -78,27 +78,28 @@
 </div>
 
 <style>
-  .rd-back { position: fixed; inset: 0; z-index: 200; background: rgba(0,0,0,0.55);
-             display: flex; align-items: center; justify-content: center; padding: 24px; }
-  .rd { width: 100%; max-width: 720px; max-height: calc(100vh - 48px);
-        padding: 20px 22px; border-radius: 12px; background: #17171c;
-        border: 1px solid rgba(255,255,255,0.12); box-shadow: 0 18px 48px -12px rgba(0,0,0,0.8);
-        display: flex; flex-direction: column; gap: 9px; color: #e8e8ec; min-height: 0; }
-  .rd-title { font-size: 15px; font-weight: 600; color: #f0f0f2; margin-bottom: 2px; }
-  .rd-line { font-size: 12.5px; color: rgba(255,255,255,0.7); line-height: 1.5; }
-  .rd-line.muted { color: rgba(255,255,255,0.45); }
-  .rd-line.ok { color: #7ee2a8; }
-  .rd-warn { font-size: 12.5px; line-height: 1.5; padding: 9px 11px; border-radius: 8px;
-             background: rgba(239,159,39,0.10); border: 1px solid rgba(239,159,39,0.28); color: #f2c374; }
-  .rd-text { flex: 1; min-height: 240px; height: 46vh; resize: none; padding: 10px 12px; border-radius: 8px;
-             background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.10); color: #d8d8de;
-             font: 11.5px/1.45 ui-monospace, "JetBrains Mono", "DejaVu Sans Mono", monospace; white-space: pre;
-             overflow: auto; }
-  .rd-actions { display: flex; gap: 9px; margin-top: 8px; }
-  .rd-primary { padding: 8px 16px; border-radius: 9px; border: 1px solid rgba(49,168,255,0.4);
-                background: rgba(49,168,255,0.16); color: #8fd0ff; font-size: 13px; font-weight: 600; cursor: pointer; }
-  .rd-primary:hover:not(:disabled) { background: rgba(49,168,255,0.24); }
-  .rd-ghost { padding: 8px 14px; border-radius: 9px; border: 1px solid rgba(255,255,255,0.16);
-              background: rgba(255,255,255,0.05); color: #e8e8ec; font-size: 12.5px; cursor: pointer; }
-  .rd-primary:disabled { opacity: 0.45; cursor: default; }
+  /* libadwaita's dialog look (see app.css .dialog). */
+  .rd-back { position: fixed; inset: 0; z-index: 200; background: rgba(0,0,0,0.5); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px);
+             display: flex; align-items: center; justify-content: center; padding: 24px; animation: fade 160ms ease; }
+  .rd { width: 100%; max-width: 760px; max-height: calc(100vh - 48px);
+        padding: 24px; border-radius: 16px; background: var(--dialog-bg);
+        box-shadow: 0 0 0 1px rgba(0,0,0,0.2), 0 12px 40px rgba(0,0,0,0.5);
+        display: flex; flex-direction: column; gap: 10px; color: var(--fg); min-height: 0; animation: pop 240ms var(--ease); }
+  .rd-title { font-size: 19px; font-weight: 800; text-align: center; margin-bottom: 2px; }
+  .rd-line { font-size: 14px; color: rgba(var(--fg-rgb),0.8); line-height: 1.5; text-align: center; }
+  .rd-line.muted { color: var(--dim); }
+  .rd-line.ok { color: var(--success); }
+  .rd-warn { font-size: 13.5px; line-height: 1.5; padding: 10px 12px; border-radius: 10px;
+             background: rgba(205,147,9,0.18); color: #ffe2a8; }
+  .rd-text { flex: 1; min-height: 240px; height: 46vh; resize: none; padding: 12px 14px; border-radius: 10px;
+             background: rgba(var(--fg-rgb),0.05); border: none; color: var(--fg); outline: none;
+             font: 12.5px/1.45 var(--mono); white-space: pre; overflow: auto; }
+  .rd-actions { display: flex; gap: 10px; margin-top: 10px; }
+  .rd-primary, .rd-ghost { flex: 1; min-height: 40px; padding: 8px 14px; border: none; border-radius: 10px;
+                           font-size: 14px; font-weight: 700; cursor: pointer; transition: background-color 160ms ease; }
+  .rd-primary { background: var(--accent-bg); color: #fff; }
+  .rd-primary:hover:not(:disabled) { background: var(--accent-bg-hover); }
+  .rd-ghost { background: var(--btn-bg); color: var(--fg); }
+  .rd-ghost:hover { background: var(--btn-hover); }
+  .rd-primary:disabled { opacity: 0.5; cursor: default; }
 </style>

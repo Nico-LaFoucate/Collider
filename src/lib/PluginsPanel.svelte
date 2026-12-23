@@ -3,10 +3,14 @@
   // Plugins tab: what the selected prefix holds, and a way to add more. `neutron plugins` does the work
   // (where each kind of file goes, the extension signature check, running a vendor installer in the
   // prefix); this panel picks or receives files, shows the engine's verdict for each, and opens folders.
+  // A picked or dropped FOLDER is looked through first (core/plugin_folders.rs): an unpacked extension panel
+  // (a folder with CSXS/manifest.xml) is copied into the prefix by Collider, since Neutron takes extensions
+  // only as .zxp packages; the plugins, packages and scripts in it go to Neutron as before.
   import { onMount } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
-  import { pluginsList, pluginsFolders, pluginsInstall, openPrefixFolder, chooseFolder } from "$lib/api.js";
+  import { pluginsList, pluginsFolders, pluginsInstall, pluginsExpand, pluginsInstallCepFolder,
+           pluginsRemove, programUninstall, openPrefixFolder, chooseFolder } from "$lib/api.js";
 
   let { prefix } = $props();
 
@@ -35,11 +39,18 @@
   let busyText = $state("");
   let results = $state(null);        // the engine's per-file verdicts of the last install
   let note = $state(null);
+  let skipped = $state([]);          // installers found inside a chosen folder; never run on their own
   let pendingScripts = $state(null); // scripts waiting for "which app is this for?"
   let scriptApp = $state(null);
   let dropping = $state(false);
+  // Remove: the plugin waiting for "Remove …?" ({kind: "file"|"program", name, path?}), the one being removed
+  // (its key), and the last outcome ({ok, text}).
+  let confirmRemove = $state(null);
+  let removing = $state(null);
+  let removed = $state(null);
 
-  let scriptApps = $derived(inv ? Object.keys(inv.apps ?? {}).filter((a) => APP_NAMES[a]) : []);
+  // The apps in this prefix that take scripts.
+  let scriptApps = $derived(inv ? Object.keys(APP_NAMES).filter((a) => a in (inv.apps ?? {})) : []);
   // The folders most plugins go into first, in FOLDER_LABELS' order; any the engine adds later at the end.
   let folderList = $derived([
     ...Object.keys(FOLDER_LABELS).filter((k) => folders[k]),
@@ -60,16 +71,62 @@
     }
   }
 
+  const join = (dir, name) => (dir ? `${dir.replace(/\/+$/, "")}/${name}` : null);
+
+  // Files go to the Trash (core/plugin_folders.rs: only from the prefix's plugin folders); a program runs its own
+  // uninstaller, which may show a window and wait for the user.
+  async function doRemove() {
+    const r = confirmRemove;
+    confirmRemove = null;
+    if (!r) return;
+    removing = r.key;
+    removed = null;
+    try {
+      if (r.kind === "program") {
+        await programUninstall(prefix, r.name);
+        removed = { ok: true, text: t("{name} is uninstalled.", { name: r.name }) };
+      } else {
+        const out = await pluginsRemove(prefix, r.path);
+        removed = { ok: true, text: out.to === "trash"
+          ? t("{name} is in the Trash. Restore it from there if you need it again; restart the Adobe app to unload it.", { name: r.name })
+          : t("{name} was moved to {path}. Restart the Adobe app to unload it.", { name: r.name, path: out.to }) };
+      }
+    } catch (e) {
+      removed = { ok: false, text: t("{name} was not removed: {error}", { name: r.name, error: String(e) }) };
+    } finally {
+      removing = null;
+      await load();
+    }
+  }
+
   const isScript = (p) => /\.(jsx|jsxbin)$/i.test(p);
   const isInstaller = (p) => /\.(exe|msi)$/i.test(p);
   const base = (p) => p.replace(/\/+$/, "").split("/").pop();
 
-  // Scripts need to know their app; everything else is placed by its type. Ask once for the scripts,
-  // install the rest right away.
+  // Folders are looked through first; extension folders are installed here, scripts need to know their app,
+  // and everything else is placed by its type. Ask once for the scripts, install the rest right away.
   async function install(paths) {
     if (!paths?.length || busy) return;
-    const scripts = paths.filter(isScript);
-    const rest = paths.filter((p) => !isScript(p));
+    busy = true;
+    busyText = t("Looking through what you added…");
+    const cep = [], files = [], found = [];
+    try {
+      for (const p of paths) {
+        try {
+          const r = await pluginsExpand(p);
+          for (const it of r.items ?? []) (it.how === "cep" ? cep : files).push(it.path);
+          found.push(...(r.skipped ?? []));
+        } catch {
+          files.push(p);   // let Neutron say what it makes of it
+        }
+      }
+    } finally {
+      busy = false;
+    }
+    skipped = found;
+    const scripts = files.filter(isScript);
+    const rest = files.filter((p) => !isScript(p));
+    if (cep.length) await runCep(cep);
     if (scripts.length) {
       pendingScripts = scripts;
       scriptApp = scriptApps.length === 1 ? scriptApps[0] : null;
@@ -100,6 +157,24 @@
     }
   }
 
+  // Unpacked extension panels, one at a time: each is a copy into the prefix's CEP extensions folder.
+  async function runCep(dirs) {
+    busy = true;
+    busyText = dirs.length === 1 ? t("Installing the extension {name}…", { name: base(dirs[0]) }) : t("Installing {n} extensions…", { n: dirs.length });
+    const out = [];
+    try {
+      for (const d of dirs) {
+        try { out.push(await pluginsInstallCepFolder(prefix, d)); }
+        catch (e) { out.push({ file: d, ok: false, type: "extension panel", reason: String(e) }); }
+      }
+    } finally {
+      results = [...(results ?? []), ...out];
+      if (out.some((x) => x.ok)) note = t("Restart the Adobe app to load what was installed.");
+      busy = false;
+      await load();
+    }
+  }
+
   async function pickFiles() {
     const picked = await open({ multiple: true, directory: false, title: t("Choose plugins to install"),
                                 filters: [{ name: t("Plugins, extensions, scripts and installers"), extensions: EXTENSIONS }] });
@@ -107,12 +182,14 @@
   }
 
   async function pickFolder() {
-    const picked = await chooseFolder(t("Choose a plugin folder (a .vst3 bundle, or a folder of .aex, .prm, .8bf or .aip files)"));
+    const picked = await chooseFolder(t("Choose a folder: an extension panel, a plugin's folder, or a download holding several"));
     if (picked) install([picked]);
   }
 
+  let folderError = $state(null);
   async function show(path) {
-    try { await openPrefixFolder(path); } catch (e) { error = String(e); }
+    folderError = null;
+    try { await openPrefixFolder(path); } catch (e) { folderError = String(e); }
   }
 
   onMount(() => {
@@ -131,157 +208,224 @@
   });
 </script>
 
-<div class="pp" class:dropping>
-  <section class="add">
-    <div class="add-title">{$tr('Add plugins')}</div>
-    <div class="add-body">
-      {$tr("Drop plugin files, VST3 plugins, UXP plugins (.ccx), extension packages (.zxp), scripts or a vendor's installer here, or choose them. Neutron puts each where its Windows installer would. Close the Adobe apps before running an installer, and restart an app to load what you added. A whole program goes in from All apps, under Programs.")}
+<div class="clamp">
+  <section class="group">
+    <div class="group-head"><div>
+      <div class="group-title">{$tr("Add plugins")}</div>
+      <div class="group-desc">{$tr("Close the Adobe apps before running an installer, and restart an app to load what you added. A whole program goes in from the home page, under Programs.")}</div>
+    </div></div>
+    <div class="drop" class:dropping>
+      <svg class="drop-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0L7.5 8.5M12 4l4.5 4.5M5 14v4.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V14" /></svg>
+      <div class="title-4">{$tr("Drop plugins or folders here")}</div>
+      <div class="drop-text dim">
+        {$tr("Effects (.aex), extension panels (.zxp, or an unpacked extension folder), UXP plugins (.ccx), ScriptUI scripts (.jsx), VST3 plugins or a vendor's installer. A folder can hold several: each extension, package, script and plugin in it is installed. Neutron puts each where its Windows installer would.")}
+      </div>
+      <div class="button-row">
+        <button class="btn pill suggested" onclick={pickFiles} disabled={busy}>{$tr("Choose files…")}</button>
+        <button class="btn pill" onclick={pickFolder} disabled={busy}>{$tr("Import a folder…")}</button>
+      </div>
+      {#if busy}<div class="busy"><span class="spinner"></span><span>{busyText}</span></div>{/if}
     </div>
-    <div class="add-actions">
-      <button class="pp-primary" onclick={pickFiles} disabled={busy}>{$tr('Choose files…')}</button>
-      <button class="pp-ghost" onclick={pickFolder} disabled={busy}>{$tr('Choose a folder…')}</button>
-    </div>
-    {#if busy}<div class="pp-line">{busyText}</div>{/if}
 
     {#if pendingScripts}
-      <div class="ask">
-        <div class="pp-line">{pendingScripts.length === 1 ? $tr('Which app is this script for?') : $tr('Which app are these scripts for?')}
-          <span class="muted">{pendingScripts.map(base).join(", ")}</span></div>
-        {#if scriptApps.length}
-          <div class="ask-row">
-            {#each scriptApps as a}
-              <label class="ask-opt"><input type="radio" bind:group={scriptApp} value={a} /> {APP_NAMES[a]}</label>
-            {/each}
+      <div class="boxed-list">
+        <div class="row vertical">
+          <div class="row-main">
+            <div class="row-title">{pendingScripts.length === 1 ? $tr("Which app is this script for?") : $tr("Which app are these scripts for?")}</div>
+            <div class="row-sub">{pendingScripts.map(base).join(", ")}</div>
           </div>
-          <div class="add-actions">
-            <button class="pp-primary" disabled={!scriptApp || busy} onclick={installScripts}>{$tr('Install')}</button>
-            <button class="pp-ghost" onclick={() => (pendingScripts = null)}>{$tr('Cancel')}</button>
-          </div>
-        {:else}
-          <div class="pp-warn">{$tr('Scripts go into After Effects, Photoshop or Illustrator, and none of them is installed in this prefix.')}</div>
-          <div class="add-actions"><button class="pp-ghost" onclick={() => (pendingScripts = null)}>{$tr('OK')}</button></div>
-        {/if}
+          {#if scriptApps.length}
+            <div class="ask-row">
+              {#each scriptApps as a}
+                <label class="ask-opt"><input class="radio-btn" type="radio" bind:group={scriptApp} value={a} /> {APP_NAMES[a]}</label>
+              {/each}
+            </div>
+            <div class="button-row start">
+              <button class="btn suggested" disabled={!scriptApp || busy} onclick={installScripts}>{$tr("Install")}</button>
+              <button class="btn" onclick={() => (pendingScripts = null)}>{$tr("Cancel")}</button>
+            </div>
+          {:else}
+            <div class="banner warn"><span>{$tr("Scripts go into After Effects, Photoshop or Illustrator, and none of them is installed in this prefix.")}</span></div>
+            <div class="button-row start"><button class="btn" onclick={() => (pendingScripts = null)}>{$tr("OK")}</button></div>
+          {/if}
+        </div>
       </div>
     {/if}
 
-    {#if results?.length}
-      <div class="res">
-        {#each results as r}
-          <div class="res-row">
+    {#if results?.length || skipped.length}
+      <div class="boxed-list">
+        {#each results ?? [] as r}
+          <div class="row">
             <span class="dot {r.ok ? 'ok' : 'bad'}"></span>
-            <span class="res-name">{base(r.file)}</span>
-            <span class="res-msg">
-              {#if r.ok}
-                {$tr(r.type ?? "installed")}{r.replaced ? $tr(", replaced the one that was there") : ""}{r.note ? ` · ${r.note}` : ""}
-              {:else}
-                {$tr(r.reason ?? "not installed")}
-              {/if}
-            </span>
+            <div class="row-main">
+              <div class="row-title">{r.name ?? base(r.file)}</div>
+              <div class="row-sub">
+                {#if r.ok}
+                  {$tr(r.type ?? "installed")}{r.replaced ? $tr(", replaced the one that was there") : ""}{r.note ? ` · ${r.note}` : ""}
+                {:else}
+                  {$tr(r.reason ?? "not installed")}
+                {/if}
+              </div>
+            </div>
           </div>
         {/each}
-        {#if note}<div class="pp-line ok">{note}</div>{/if}
-        <button class="pp-link" onclick={() => { results = null; note = null; }}>{$tr('Clear')}</button>
+        {#if skipped.length}
+          <div class="row">
+            <span class="dot warn"></span>
+            <div class="row-main">
+              <div class="row-title">{$tr("Installers not run: {names}", { names: skipped.map(base).join(", ") })}</div>
+              <div class="row-sub">{$tr("An installer in a folder is never run on its own. If it is the one you need, choose it with Choose files.")}</div>
+            </div>
+          </div>
+        {/if}
+        <div class="row results-foot">
+          <div class="row-main">{#if note}<div class="row-sub t-success">{note}</div>{/if}</div>
+          <button class="btn flat sm" onclick={() => { results = null; note = null; skipped = []; }}>{$tr("Clear")}</button>
+        </div>
       </div>
     {/if}
   </section>
 
   {#if error}
-    <div class="pp-warn">⚠ {error}</div>
+    <div class="banner err"><span>{error}</span></div>
+  {/if}
+
+  {#if removed}
+    <div class="banner {removed.ok ? 'ok' : 'err'}"><span>{removed.text}</span>
+      <button class="btn flat sm" onclick={() => (removed = null)}>{$tr("Dismiss")}</button></div>
+  {/if}
+  {#if removing?.startsWith("prog:")}
+    <div class="banner"><span class="spinner"></span><span>{$tr("Running the uninstaller. Finish it in its own window; this waits until it is done.")}</span></div>
   {/if}
 
   {#if loading && !inv}
-    <div class="pp-line muted">{$tr('Looking at the prefix…')}</div>
+    <div class="busy center"><span class="spinner"></span><span class="dim">{$tr("Looking at the prefix…")}</span></div>
   {:else if inv}
     <section class="group">
-      <div class="g-title">{$tr('Extension panels')}</div>
-      {#each inv.extensions as e (e.id)}
-        <div class="item"><span class="i-name">{e.name}</span><span class="i-meta">{e.version ?? ""}</span></div>
-      {:else}
-        <div class="i-none">{$tr('None installed.')}</div>
-      {/each}
+      <div class="group-head"><div>
+        <div class="group-title">{$tr("Effects")}</div>
+        <div class="group-desc">{$tr("After Effects, Premiere Pro and Media Encoder all load these.")}</div>
+      </div></div>
+      <div class="boxed-list">
+        {#each inv.shared as n}
+          <div class="row"><div class="row-main"><div class="row-title">{n}</div></div>
+            {#if folders.shared}<button class="btn flat sm danger rm" disabled={!!removing || busy} title={$tr("Remove")}
+                    onclick={() => (confirmRemove = { key: "fx:" + n, kind: "file", name: n, path: join(folders.shared, n)})}>{removing === "fx:" + n ? $tr("Removing…") : $tr("Remove")}</button>{/if}</div>
+        {:else}
+          <div class="row"><div class="row-main"><div class="row-sub">{$tr("None installed.")}</div></div></div>
+        {/each}
+      </div>
     </section>
     <section class="group">
-      <div class="g-title">{$tr('UXP plugins')}</div>
-      {#each inv.uxp ?? [] as e (e.path)}
-        <div class="item"><span class="i-name">{e.name}</span><span class="i-meta">{e.version ?? ""}</span></div>
-      {:else}
-        <div class="i-none">{$tr('None installed.')}</div>
-      {/each}
+      <div class="group-head"><div>
+        <div class="group-title">{$tr("Extension panels")}</div>
+        <div class="group-desc">{$tr("In the Adobe apps, under Window > Extensions.")}</div>
+      </div></div>
+      <div class="boxed-list">
+        {#each inv.extensions as e (e.id)}
+          <div class="row"><div class="row-main"><div class="row-title">{e.name}</div></div>
+            {#if e.version}<span class="row-sub">{e.version}</span>{/if}
+            {#if e.path}<button class="btn flat sm danger rm" disabled={!!removing || busy} title={$tr("Remove")}
+                    onclick={() => (confirmRemove = { key: "cep:" + e.id, kind: "file", name: e.name, path: e.path})}>{removing === "cep:" + e.id ? $tr("Removing…") : $tr("Remove")}</button>{/if}</div>
+        {:else}
+          <div class="row"><div class="row-main"><div class="row-sub">{$tr("None installed.")}</div></div></div>
+        {/each}
+      </div>
     </section>
     <section class="group">
-      <div class="g-title">{$tr('After Effects, Premiere Pro and Media Encoder plugins')}</div>
-      {#each inv.shared as n}
-        <div class="item"><span class="i-name">{n}</span></div>
-      {:else}
-        <div class="i-none">{$tr('None installed.')}</div>
-      {/each}
+      <div class="group-head"><div><div class="group-title">{$tr("UXP plugins")}</div></div></div>
+      <div class="boxed-list">
+        {#each inv.uxp ?? [] as e (e.path)}
+          <div class="row"><div class="row-main"><div class="row-title">{e.name}</div></div>
+            {#if e.version}<span class="row-sub">{e.version}</span>{/if}
+            <button class="btn flat sm danger rm" disabled={!!removing || busy} title={$tr("Remove")}
+                    onclick={() => (confirmRemove = { key: "uxp:" + e.path, kind: "file", name: e.name, path: e.path})}>{removing === "uxp:" + e.path ? $tr("Removing…") : $tr("Remove")}</button></div>
+        {:else}
+          <div class="row"><div class="row-main"><div class="row-sub">{$tr("None installed.")}</div></div></div>
+        {/each}
+      </div>
     </section>
     {#if inv.vst3?.length}
       <section class="group">
-        <div class="g-title">{$tr('VST3 audio plugins')}</div>
-        {#each inv.vst3 as n}<div class="item"><span class="i-name">{n}</span></div>{/each}
+        <div class="group-head"><div><div class="group-title">{$tr("VST3 audio plugins")}</div></div></div>
+        <div class="boxed-list">
+          {#each inv.vst3 as n}<div class="row"><div class="row-main"><div class="row-title">{n}</div></div>
+            {#if folders.vst3}<button class="btn flat sm danger rm" disabled={!!removing || busy} title={$tr("Remove")}
+                    onclick={() => (confirmRemove = { key: "vst:" + n, kind: "file", name: n, path: join(folders.vst3, n)})}>{removing === "vst:" + n ? $tr("Removing…") : $tr("Remove")}</button>{/if}</div>{/each}
+        </div>
       </section>
     {/if}
     <section class="group">
-      <div class="g-title">{$tr('Other programs in this prefix')}</div>
-      {#each inv.programs as p (p.name)}
-        <div class="item"><span class="i-name">{p.name}</span><span class="i-meta">{[p.publisher, p.version].filter(Boolean).join(" · ")}</span></div>
-      {:else}
-        <div class="i-none">{$tr('None.')}</div>
-      {/each}
+      <div class="group-head"><div><div class="group-title">{$tr("Other programs in this prefix")}</div></div></div>
+      <div class="boxed-list">
+        {#each inv.programs as p (p.name)}
+          <div class="row"><div class="row-main"><div class="row-title">{p.name}</div>
+            {#if p.publisher || p.version}<div class="row-sub">{[p.publisher, p.version].filter(Boolean).join(" · ")}</div>{/if}
+          </div>
+            <button class="btn flat sm danger rm" disabled={!!removing || busy} title={$tr("Remove")}
+                    onclick={() => (confirmRemove = { key: "prog:" + p.name, kind: "program", name: p.name})}>{removing === "prog:" + p.name ? $tr("Removing…") : $tr("Remove")}</button></div>
+        {:else}
+          <div class="row"><div class="row-main"><div class="row-sub">{$tr("None.")}</div></div></div>
+        {/each}
+      </div>
     </section>
     <section class="group">
-      <div class="g-title">{$tr('Folders')}</div>
-      <div class="g-sub">{$tr('To add a plugin by hand, put it in its folder.')}</div>
-      {#each folderList as [key, path] (key)}
-        <div class="item">
-          <span class="i-name">{$tr(FOLDER_LABELS[key] ?? key)}</span>
-          <button class="pp-ghost small" onclick={() => show(path)} title={path}>{$tr('Open folder')}</button>
-        </div>
-      {/each}
+      <div class="group-head"><div>
+        <div class="group-title">{$tr("Folders")}</div>
+        <div class="group-desc">{$tr("To add a plugin by hand, put it in its folder.")}</div>
+      </div></div>
+      <div class="boxed-list">
+        {#each folderList as [key, path] (key)}
+          <button class="row activatable" onclick={() => show(path)} title={path}>
+            <div class="row-main">
+              <div class="row-title">{$tr(FOLDER_LABELS[key] ?? key)}</div>
+              <div class="row-sub ellipsis">{path}</div>
+            </div>
+            <svg class="chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.5 3H3.5a.5.5 0 0 0-.5.5v9a.5.5 0 0 0 .5.5h9a.5.5 0 0 0 .5-.5V9.5M9.5 3H13v3.5M13 3 7.5 8.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
+          </button>
+        {/each}
+      </div>
+      {#if folderError}
+        <div class="banner err" style="margin-top: 10px"><span>{folderError}</span></div>
+      {/if}
     </section>
   {/if}
 </div>
 
+{#if confirmRemove}
+  <div class="dialog-back">
+    <div class="dialog" role="alertdialog" aria-labelledby="rm-h">
+      <div class="dialog-h" id="rm-h">{confirmRemove.kind === "program" ? $tr("Uninstall {name}?", { name: confirmRemove.name }) : $tr("Remove {name}?", { name: confirmRemove.name })}</div>
+      {#if confirmRemove.kind === "program"}
+        <div class="dialog-p">{$tr("This runs {name}'s own uninstaller in this prefix, the way Windows does. It may show its window; finish it there. The plugins it installed go with it.", { name: confirmRemove.name })}</div>
+      {:else}
+        <div class="dialog-p">{$tr("It moves to the Trash, so you can restore it from there.")}</div>
+        <div class="dialog-p selectable caption dim">{confirmRemove.path}</div>
+      {/if}
+      <div class="dialog-p">{$tr("Close the Adobe apps first, or restart them afterwards.")}</div>
+      <div class="dialog-actions">
+        <button class="btn" onclick={() => (confirmRemove = null)}>{$tr("Cancel")}</button>
+        <button class="btn destructive" onclick={doRemove}>{confirmRemove.kind === "program" ? $tr("Uninstall") : $tr("Remove")}</button>
+      </div>
+    </div>
+  </div>
+{/if}
+
+<svelte:window onkeydown={(e) => { if (e.key === "Escape" && confirmRemove) confirmRemove = null; }} />
+
 <style>
-  .pp { padding: 14px 22px 24px; display: flex; flex-direction: column; gap: 14px; min-height: 100%;
-        border: 2px dashed transparent; border-radius: 12px; }
-  .pp.dropping { border-color: rgba(49,168,255,0.5); background: rgba(49,168,255,0.05); }
-  .add, .group { padding: 14px 16px; border-radius: 11px; background: rgba(255,255,255,0.035);
-                 border: 1px solid rgba(255,255,255,0.08); display: flex; flex-direction: column; gap: 8px; }
-  .add-title, .g-title { font-size: 13.5px; font-weight: 600; color: #f0f0f2; }
-  .g-sub { font-size: 11.5px; color: rgba(255,255,255,0.45); margin-top: -4px; }
-  .add-body { font-size: 12.5px; line-height: 1.5; color: rgba(255,255,255,0.65); }
-  .add-actions { display: flex; gap: 9px; margin-top: 2px; }
-  .pp-line { font-size: 12.5px; color: rgba(255,255,255,0.7); line-height: 1.5; }
-  .pp-line.ok { color: #7ee2a8; }
-  .muted, .pp-line.muted { color: rgba(255,255,255,0.45); }
-  .pp-warn { font-size: 12.5px; line-height: 1.5; padding: 9px 11px; border-radius: 8px;
-             background: rgba(239,159,39,0.10); border: 1px solid rgba(239,159,39,0.28); color: #f2c374; }
-  .pp-primary { padding: 8px 16px; border-radius: 9px; border: 1px solid rgba(49,168,255,0.4);
-                background: rgba(49,168,255,0.16); color: #8fd0ff; font-size: 13px; font-weight: 600; cursor: pointer; }
-  .pp-primary:hover:not(:disabled) { background: rgba(49,168,255,0.24); }
-  .pp-ghost { padding: 8px 14px; border-radius: 9px; border: 1px solid rgba(255,255,255,0.16);
-              background: rgba(255,255,255,0.05); color: #e8e8ec; font-size: 12.5px; cursor: pointer; }
-  .pp-ghost.small { padding: 4px 10px; font-size: 11.5px; border-radius: 7px; }
-  .pp-primary:disabled, .pp-ghost:disabled { opacity: 0.45; cursor: default; }
-  .pp-link { align-self: flex-start; background: none; border: none; padding: 0; color: rgba(255,255,255,0.45);
-             font-size: 11.5px; cursor: pointer; text-decoration: underline; }
-  .ask { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 9px;
-         background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.08); }
-  .ask-row { display: flex; gap: 16px; }
-  .ask-opt { font-size: 12.5px; color: #e8e8ec; display: flex; align-items: center; gap: 6px; cursor: pointer; }
-  .res { display: flex; flex-direction: column; gap: 6px; padding-top: 4px; }
-  .res-row { display: flex; align-items: baseline; gap: 8px; font-size: 12.5px; }
-  .res-name { color: #f0f0f2; font-weight: 600; flex-shrink: 0; }
-  .res-msg { color: rgba(255,255,255,0.6); line-height: 1.45; }
-  .item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 5px 0;
-          border-top: 1px solid rgba(255,255,255,0.05); font-size: 12.5px; }
-  .item:first-of-type { border-top: none; }
-  .i-name { color: #e8e8ec; }
-  .i-meta { color: rgba(255,255,255,0.45); font-size: 11.5px; }
-  .i-none { font-size: 12px; color: rgba(255,255,255,0.4); }
-  .dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; align-self: center; }
-  .dot.ok { background: #3ce08c; }
-  .dot.bad { background: #e24b4a; }
+  .drop { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center;
+          padding: 26px 22px; border-radius: var(--radius); border: 2px dashed rgba(var(--fg-rgb),0.16);
+          transition: border-color 160ms ease, background-color 160ms ease; }
+  .drop.dropping { border-color: var(--accent); background: rgba(var(--accent-rgb), 0.1); }
+  .drop-icon { width: 34px; height: 34px; fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .drop-text { font-size: 13px; line-height: 1.5; max-width: 520px; }
+  .busy { display: flex; align-items: center; gap: 10px; font-size: 13.5px; }
+  .busy.center { justify-content: center; padding: 20px; }
+  .ask-row { display: flex; gap: 18px; flex-wrap: wrap; }
+  .ask-opt { font-size: 14px; display: flex; align-items: center; gap: 7px; cursor: pointer; }
+  .results-foot { min-height: 44px; }
+  /* Remove: quiet until the row is hovered, like a row's secondary action in libadwaita. */
+  .rm { opacity: 0.55; transition: opacity 140ms ease, background-color 140ms ease; }
+  .row:hover .rm, .rm:focus-visible { opacity: 1; }
 </style>

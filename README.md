@@ -87,6 +87,17 @@ Neutron is developed on CachyOS with KDE Plasma (Wayland). Users also run it on 
 
 To build from source: `npm ci`, then `npm run tauri dev` for a development build, or `./release.sh` for the release AppImage (written to `dist/`). You need Rust, Node.js and Tauri's Linux system dependencies.
 
+### Install from this checkout
+
+```sh
+./install.sh      # build and install Collider for your user; run it again to update (it pulls first)
+./uninstall.sh    # remove it again (--purge also deletes its settings)
+```
+
+`install.sh` puts the app in `~/.local/bin/collider` with a **Collider** menu entry. Neutron keeps that entry
+when it updates, and Neutron's own "Neutron Collider" entry is hidden while this build is installed;
+`uninstall.sh` puts it back. `./install.sh --no-pull` builds what is checked out without pulling.
+
 -----
 
 ## Legal

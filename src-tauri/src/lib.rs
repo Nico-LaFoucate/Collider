@@ -34,6 +34,10 @@ pub fn run() {
             commands::plugins_list,
             commands::plugins_folders,
             commands::plugins_install,
+            commands::plugins_expand,
+            commands::plugins_install_cep_folder,
+            commands::plugins_remove,
+            commands::program_uninstall,
             commands::programs_install,
             commands::programs_dotnet,
             commands::open_prefix_folder,
@@ -62,6 +66,7 @@ pub fn run() {
             commands::appimage_path,
             commands::neutron_uninstall,
             commands::versions,
+            commands::check_neutron_updates,
             // Mud Hut installer — app catalog + streaming install
             commands::mudhut_apps,
             commands::install_app,

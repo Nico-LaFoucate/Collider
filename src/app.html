@@ -1,8 +1,17 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="very-dark" data-accent="lavender">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- The last app theme, before the first paint, so a light or dark choice doesn't flash very dark first
+         (+page.svelte keeps this copy in step with settings.app_theme / app_accent). -->
+    <script>
+      try {
+        const t = JSON.parse(localStorage.getItem("collider-appearance") || "{}");
+        if (t.theme) document.documentElement.dataset.theme = t.theme;
+        if (t.accent) document.documentElement.dataset.accent = t.accent;
+      } catch {}
+    </script>
     %sveltekit.head%
   </head>
   <body>

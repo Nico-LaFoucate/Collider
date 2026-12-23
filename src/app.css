@@ -1,22 +1,118 @@
-/* Global theme — applies the dark background to the real page surfaces so the
-   whole window is dark, not just the cards. The component's :global(body) rule
-   couldn't reliably reach the SvelteKit wrapper div; setting it here on html,
-   body, and the #app wrapper guarantees full coverage. */
+/* Collider's look: libadwaita's style (GTK4's look), drawn in CSS
+   because Collider is a webview. The pieces below are libadwaita's own: the sidebar, boxed lists of rows,
+   preference groups, pill buttons, suggested/destructive actions, switches, status pages, alert dialogs and
+   popovers. The default accent is lavender. Components use these classes and variables; their own
+   <style> blocks only lay things out. */
+
+/* App theme (Preferences → Appearance): data-theme on <html>, set from settings.app_theme (app.html applies
+   the last one before the first paint). "very-dark" is the default; "dark" is libadwaita's dark; "light" its
+   light. --fg-rgb is what every translucent tint is made of, so a theme only names its surfaces. */
+:root, :root[data-theme="very-dark"] {
+  --window-bg: #0b0b0d;
+  --sidebar-bg: #0b0b0d;
+  --view-bg: #0e0e11;
+  --card-bg: rgba(255, 255, 255, 0.045);
+  --popover-bg: #19191d;
+  --dialog-bg: #16161a;
+  --fg-rgb: 255, 255, 255;
+  --fg: #ececf1;
+  --border: rgba(255, 255, 255, 0.06);
+  --dim: rgba(255, 255, 255, 0.5);
+  --faint: rgba(255, 255, 255, 0.3);
+  --hover: rgba(255, 255, 255, 0.05);
+  --active: rgba(255, 255, 255, 0.09);
+  --btn-bg: rgba(255, 255, 255, 0.07);
+  --btn-hover: rgba(255, 255, 255, 0.11);
+  --btn-active: rgba(255, 255, 255, 0.2);
+  --shade: 0 0 0 1px rgba(255, 255, 255, 0.03);
+  color-scheme: dark;
+}
+:root[data-theme="dark"] {
+  --window-bg: #222226;
+  --sidebar-bg: #222226;
+  --view-bg: #1d1d20;
+  --card-bg: rgba(255, 255, 255, 0.08);
+  --popover-bg: #36363a;
+  --dialog-bg: #36363a;
+  --fg: #ffffff;
+  --border: rgba(255, 255, 255, 0.1);
+  --dim: rgba(255, 255, 255, 0.55);
+  --faint: rgba(255, 255, 255, 0.35);
+  --hover: rgba(255, 255, 255, 0.07);
+  --active: rgba(255, 255, 255, 0.13);
+  --btn-bg: rgba(255, 255, 255, 0.1);
+  --btn-hover: rgba(255, 255, 255, 0.15);
+  --btn-active: rgba(255, 255, 255, 0.3);
+  --shade: 0 0 0 1px rgba(0, 0, 0, 0.03), 0 1px 3px 1px rgba(0, 0, 0, 0.07), 0 2px 6px 2px rgba(0, 0, 0, 0.03);
+}
+:root[data-theme="light"] {
+  --window-bg: #fafafb;
+  --sidebar-bg: #fafafb;
+  --view-bg: #ffffff;
+  --card-bg: #ffffff;
+  --popover-bg: #ffffff;
+  --dialog-bg: #ffffff;
+  --fg-rgb: 0, 0, 6;
+  --fg: rgba(0, 0, 6, 0.82);
+  --border: rgba(0, 0, 6, 0.08);
+  --dim: rgba(0, 0, 6, 0.55);
+  --faint: rgba(0, 0, 6, 0.38);
+  --hover: rgba(0, 0, 6, 0.05);
+  --active: rgba(0, 0, 6, 0.09);
+  --btn-bg: rgba(0, 0, 6, 0.07);
+  --btn-hover: rgba(0, 0, 6, 0.11);
+  --btn-active: rgba(0, 0, 6, 0.2);
+  --shade: 0 0 0 1px rgba(0, 0, 6, 0.04), 0 1px 3px 1px rgba(0, 0, 6, 0.06);
+  --success: #1b8553;
+  --warning: #9c6e03;
+  --error: #c01c28;
+  color-scheme: light;
+}
+:root[data-theme="light"] .banner.err { color: #8a1019; }
+:root[data-theme="light"] .banner.warn { color: #6e4d00; }
+:root[data-theme="light"] .banner.ok { color: #145c3a; }
+:root[data-theme="light"] code { background: rgba(0, 0, 6, 0.06); }
+
+/* Accent (Preferences → Appearance): data-accent on <html>. --accent is text on the background, --accent-bg
+   the fill white text reads on. ("ae" is the old name of lavender, from saved settings.) */
+:root, :root[data-accent="lavender"], :root[data-accent="ae"] { --accent: #a3a3ff; --accent-bg: #5b5bd6; --accent-bg-hover: #6767e0; --accent-rgb: 153, 153, 255; }
+:root[data-accent="blue"] { --accent: #78aeed; --accent-bg: #3584e4; --accent-bg-hover: #4a92ea; --accent-rgb: 120, 174, 237; }
+:root[data-accent="teal"] { --accent: #5bc8d0; --accent-bg: #2190a4; --accent-bg-hover: #2a9fb4; --accent-rgb: 91, 200, 208; }
+:root[data-accent="green"] { --accent: #78e9ab; --accent-bg: #3a944a; --accent-bg-hover: #43a554; --accent-rgb: 120, 233, 171; }
+:root[data-accent="orange"] { --accent: #ffa348; --accent-bg: #c64600; --accent-bg-hover: #d65300; --accent-rgb: 255, 163, 72; }
+:root[data-accent="pink"] { --accent: #f4a0d6; --accent-bg: #b93f86; --accent-bg-hover: #c94d95; --accent-rgb: 244, 160, 214; }
+:root[data-accent="slate"] { --accent: #b4bfcc; --accent-bg: #5c6f85; --accent-bg-hover: #6a7e95; --accent-rgb: 180, 191, 204; }
+:root[data-theme="light"] { --accent: var(--accent-bg); }
+
+:root {
+  --success: #78e9ab;
+  --success-bg: #26a269;
+  --warning: #ffc252;
+  --warning-bg: #cd9309;
+  --error: #ff938c;
+  --error-bg: #c01c28;
+  --radius: 12px;
+  --font: "Adwaita Sans", "Cantarell", "Inter", system-ui, sans-serif;
+  --mono: "Adwaita Mono", "JetBrains Mono", "DejaVu Sans Mono", ui-monospace, monospace;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
 
 html,
 body {
   margin: 0;
   padding: 0;
   height: 100%;
-  background: #0a0a0d;
-  color: #e8e8ec;
-  font-family: system-ui, sans-serif;
+  background: var(--window-bg);
+  color: var(--fg);
+  font-family: var(--font);
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
 }
 
 /* The SvelteKit body wrapper must fill the viewport, or white shows through. */
 #app {
   min-height: 100vh;
-  background: #0a0a0d;
+  background: var(--window-bg);
 }
 
 *,
@@ -25,19 +121,217 @@ body {
   box-sizing: border-box;
 }
 
-/* Shell layout, promoted to a global rule. The component-scoped
-   `.app { display:flex }` in +page.svelte doesn't take effect under the
-   `tauri dev` WebKitGTK build (the release AppImage is unaffected), so the
-   sidebar+main columns stack. Defining the structural layout globally renders
-   identically in dev and release; `!important` guarantees it wins.
-   The title strip sits above the two columns: the window is undecorated and
-   +page.svelte draws the title bar itself. */
+/* Shell layout, global rather than component-scoped: a scoped `.app { display:flex }` in +page.svelte
+   doesn't take effect under the `tauri dev` WebKitGTK build (the release AppImage is unaffected).
+   The window is undecorated, with no title bar: +page.svelte draws the sidebar and the window buttons. */
 .app {
   display: flex !important;
-  flex-direction: column;
+  flex-direction: row;
   height: 100vh;
   overflow: hidden;
 }
-.app > .shell { display: flex !important; flex: 1 1 0; min-height: 0; }
-.shell > aside { width: 200px; flex-shrink: 0; }
-.shell > main { flex: 1 1 0; min-width: 0; }
+.app > main { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative;
+              background: var(--window-bg); }
+
+button, input, select, textarea { font-family: inherit; color: inherit; }
+code { font-family: var(--mono); font-size: 0.9em; padding: 1px 5px; border-radius: 5px;
+       background: rgba(0, 0, 0, 0.3); overflow-wrap: anywhere; }
+b { font-weight: 700; }
+
+/* --- text styles (libadwaita's) --------------------------------------------------------------- */
+.title-1 { font-size: 27px; font-weight: 800; letter-spacing: -0.01em; }
+.title-2 { font-size: 21px; font-weight: 800; }
+.title-3 { font-size: 18px; font-weight: 700; }
+.title-4 { font-size: 16px; font-weight: 700; }
+.heading { font-size: 14px; font-weight: 700; }
+.body { font-size: 14px; line-height: 1.5; }
+.caption { font-size: 12px; }
+.caption-heading { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; }
+.dim { color: var(--dim); }
+.faint { color: var(--faint); }
+.t-success { color: var(--success); }
+.t-warning { color: var(--warning); }
+.t-error { color: var(--error); }
+.accent { color: var(--accent); }
+.selectable { user-select: text; -webkit-user-select: text; overflow-wrap: anywhere; }
+
+/* --- buttons ------------------------------------------------------------------------------------ */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 34px; padding: 5px 14px; border: none; border-radius: 8px;
+  background: var(--btn-bg); color: var(--fg);
+  font-size: 14px; font-weight: 700; line-height: 1.2; white-space: nowrap; cursor: pointer;
+  transition: background-color 160ms ease, transform 220ms var(--ease), box-shadow 160ms ease;
+}
+.btn:hover:not(:disabled) { background: var(--btn-hover); }
+.btn:active:not(:disabled) { background: var(--btn-active); }
+.btn:focus-visible { outline: 2px solid rgba(var(--accent-rgb), 0.6); outline-offset: 1px; }
+.btn:disabled { opacity: 0.5; cursor: default; }
+.btn.flat { background: transparent; }
+.btn.flat:hover:not(:disabled) { background: var(--hover); }
+.btn.flat:active:not(:disabled) { background: var(--active); }
+.btn.suggested { background: var(--accent-bg); color: #fff; }
+.btn.suggested:hover:not(:disabled) { background: var(--accent-bg-hover); }
+.btn.destructive { background: var(--error-bg); color: #fff; }
+.btn.destructive:hover:not(:disabled) { background: #d22d39; }
+.btn.flat.destructive, .btn.danger { background: transparent; color: var(--error); }
+.btn.flat.destructive:hover:not(:disabled), .btn.danger:hover:not(:disabled) { background: rgba(192, 28, 40, 0.18); }
+.btn.warning { background: rgba(205, 147, 9, 0.22); color: var(--warning); }
+.btn.warning:hover:not(:disabled) { background: rgba(205, 147, 9, 0.32); }
+.btn.pill { border-radius: 9999px; padding: 9px 28px; min-height: 40px; }
+.btn.pill:hover:not(:disabled) { transform: scale(1.035); }
+.btn.pill:active:not(:disabled) { transform: scale(0.97); }
+.btn.sm { min-height: 28px; padding: 3px 10px; font-size: 13px; border-radius: 7px; }
+.btn.circular { width: 34px; padding: 0; border-radius: 50%; }
+.btn.big { min-height: 48px; font-size: 18px; padding: 10px 40px; }
+.link { background: none; border: none; padding: 0; color: var(--accent); font: inherit; cursor: pointer;
+        text-decoration: underline; text-underline-offset: 2px; }
+.link:hover { color: #c4c4ff; }
+
+/* --- boxed lists, rows, preference groups ------------------------------------------------------ */
+.boxed-list {
+  background: var(--card-bg); border-radius: var(--radius); overflow: hidden;
+  box-shadow: var(--shade);
+}
+.boxed-list > * + * { box-shadow: inset 0 1px var(--border); }
+.row { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 9px 14px; }
+.row.activatable { width: 100%; border: none; background: transparent; text-align: left; cursor: pointer;
+                   font: inherit; transition: background-color 140ms ease; }
+.row.activatable:hover:not(:disabled) { background: var(--hover); }
+.row.activatable:active:not(:disabled) { background: var(--active); }
+.row.activatable:disabled { cursor: default; opacity: 0.55; }
+.row.vertical { flex-direction: column; align-items: stretch; gap: 8px; }
+.row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.row-title { font-size: 14.5px; line-height: 1.3; overflow-wrap: anywhere; }
+.row-sub { font-size: 13px; color: var(--dim); line-height: 1.4; overflow-wrap: anywhere; }
+.row-sub.ellipsis, .row-title.ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row-suffix { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.chevron { width: 16px; height: 16px; flex-shrink: 0; color: var(--dim); }
+.group { display: flex; flex-direction: column; gap: 10px; }
+.group-head { display: flex; align-items: flex-end; gap: 12px; padding: 0 2px; }
+.group-head > div { flex: 1; min-width: 0; }
+.group-title { font-size: 14.5px; font-weight: 700; }
+.group-desc { font-size: 13px; color: var(--dim); line-height: 1.45; margin-top: 3px; }
+.card { background: var(--card-bg); border-radius: var(--radius); padding: 16px 18px;
+        box-shadow: var(--shade); }
+
+/* --- page structure --------------------------------------------------------------------------- */
+.clamp { width: 100%; max-width: 680px; margin: 0 auto; padding: 24px 18px 36px; display: flex; flex-direction: column; gap: 26px; }
+.clamp.wide { max-width: 860px; }
+.status-page { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+               text-align: center; gap: 14px; padding: 36px 24px; max-width: 560px; margin: 0 auto; }
+.status-page .body { color: var(--dim); }
+.button-row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+.button-row.start { justify-content: flex-start; }
+.button-row.end { justify-content: flex-end; }
+
+/* --- status-page marks: Collider's logo, or a big glyph (an app's two letters, ♥) in the accent --------- */
+.app-mark { width: 72px; height: 72px; flex-shrink: 0; user-select: none;
+            background: url(/collider-logo-132.png) center / contain no-repeat; }
+.big-glyph { font-size: 58px; font-weight: 700; line-height: 1; color: var(--accent); letter-spacing: -0.02em; user-select: none; }
+
+/* --- small status pieces ---------------------------------------------------------------------- */
+.dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--faint); }
+.dot.ok { background: var(--success); }
+.dot.warn { background: var(--warning); }
+.dot.bad { background: var(--error); }
+.tag { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; padding: 2px 9px;
+       border-radius: 9999px; background: rgba(var(--fg-rgb), 0.1); color: var(--dim); white-space: nowrap; }
+.tag.ok { background: rgba(38, 162, 105, 0.22); color: var(--success); }
+.tag.warn { background: rgba(205, 147, 9, 0.22); color: var(--warning); }
+.tag.bad { background: rgba(192, 28, 40, 0.25); color: var(--error); }
+.tag.accent { background: rgba(var(--accent-rgb), 0.2); color: var(--accent); }
+.tag.pulse { animation: pulse 1.6s infinite; }
+.count { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 9px; font-size: 11px; line-height: 18px;
+         text-align: center; font-weight: 700; background: var(--accent-bg); color: #fff; }
+
+/* Banners: libadwaita's AdwBanner is a coloured strip with text and a button; here a rounded card. */
+.banner { display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-radius: var(--radius);
+          font-size: 13.5px; line-height: 1.5; background: rgba(var(--accent-rgb), 0.14); color: var(--fg); }
+.banner > span, .banner > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.banner.err { background: rgba(192, 28, 40, 0.2); color: #ffc4c0; }
+.banner.warn { background: rgba(205, 147, 9, 0.18); color: #ffe2a8; }
+.banner.ok { background: rgba(38, 162, 105, 0.2); color: #c6f6da; }
+
+/* --- inputs ----------------------------------------------------------------------------------- */
+.entry { width: 100%; min-height: 36px; padding: 6px 11px; border: none; border-radius: 8px; background: var(--btn-bg);
+         color: var(--fg); font-size: 14px; outline: none; transition: box-shadow 140ms ease; }
+.entry:focus { box-shadow: 0 0 0 2px rgba(var(--accent-rgb), 0.6); }
+.entry::placeholder { color: var(--faint); }
+/* appearance:none: WebKitGTK otherwise draws a closed select with the desktop's GTK theme and ignores this
+   background, so a light theme put light text on white. */
+.dropdown { appearance: none; -webkit-appearance: none; min-height: 34px; padding: 5px 30px 5px 12px; border: none;
+            border-radius: 8px; font-size: 14px; font-weight: 600; cursor: pointer; color: var(--fg);
+            background: var(--btn-bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='white' stroke-width='1.6'/%3E%3C/svg%3E") no-repeat right 11px center; }
+.dropdown:hover { background-color: var(--btn-hover); }
+.dropdown option { background: var(--popover-bg); color: var(--fg); }
+/* AdwSwitchRow's switch. */
+.switch { appearance: none; -webkit-appearance: none; flex-shrink: 0; width: 46px; height: 26px; margin: 0;
+          border-radius: 13px; background: rgba(var(--fg-rgb), 0.2); position: relative; cursor: pointer;
+          transition: background-color 200ms ease; }
+.switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%;
+                 background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3); transition: transform 200ms var(--ease); }
+.switch:checked { background: var(--accent-bg); }
+.switch:checked::after { transform: translateX(20px); }
+.switch:disabled { opacity: 0.5; cursor: default; }
+.check, .radio-btn { accent-color: var(--accent-bg); width: 17px; height: 17px; margin: 0; flex-shrink: 0; cursor: pointer; }
+
+/* --- progress --------------------------------------------------------------------------------- */
+.progress { width: 100%; height: 6px; border-radius: 3px; background: rgba(var(--fg-rgb), 0.15); overflow: hidden; }
+.progress > div { height: 100%; border-radius: 3px; background: var(--accent-bg); transition: width 0.35s ease; }
+.progress > div.indet { width: 30% !important; animation: indet 1.4s ease-in-out infinite; }
+.spinner { width: 18px; height: 18px; border-radius: 50%; border: 2px solid rgba(var(--fg-rgb), 0.2);
+           border-top-color: var(--fg); animation: spin 0.8s linear infinite; flex-shrink: 0; }
+.spinner.big { width: 32px; height: 32px; border-width: 3px; }
+
+/* --- dialogs (AdwAlertDialog) and popovers ----------------------------------------------------- */
+.dialog-back { position: fixed; inset: 0; z-index: 200; background: rgba(0, 0, 0, 0.5); display: flex;
+               -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px);
+               align-items: center; justify-content: center; padding: 24px; animation: fade 160ms ease; }
+.dialog { width: 100%; max-width: 420px; max-height: calc(100vh - 48px); overflow-y: auto; padding: 26px 24px 22px;
+          border-radius: 16px; background: var(--dialog-bg); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.2), 0 12px 40px rgba(0, 0, 0, 0.5);
+          display: flex; flex-direction: column; gap: 10px; animation: pop 240ms var(--ease); }
+.dialog.wide { max-width: 720px; }
+.dialog-h { font-size: 19px; font-weight: 800; text-align: center; }
+.dialog-p { font-size: 14px; line-height: 1.5; color: rgba(var(--fg-rgb), 0.8); text-align: center; overflow-wrap: anywhere; }
+.dialog-p.left { text-align: left; }
+.dialog-actions { display: flex; gap: 10px; margin-top: 12px; }
+.dialog-actions > .btn { flex: 1; min-height: 40px; border-radius: 10px; }
+.popover { position: absolute; z-index: 150; min-width: 220px; padding: 6px; border-radius: 12px; background: var(--popover-bg);
+           box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25), 0 8px 26px rgba(0, 0, 0, 0.45); animation: pop 180ms var(--ease);
+           display: flex; flex-direction: column; gap: 2px; }
+.popover-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 6px 12px;
+                border: none; border-radius: 7px; background: transparent; color: var(--fg); font-size: 14px;
+                text-align: left; cursor: pointer; }
+.popover-item:hover:not(:disabled) { background: var(--hover); }
+.popover-item:disabled { opacity: 0.5; cursor: default; }
+.popover-item.danger { color: var(--error); }
+.popover-sep { height: 1px; margin: 4px 6px; background: var(--border); }
+.popover-label { padding: 6px 12px 2px; font-size: 12px; font-weight: 700; color: var(--dim); }
+
+/* --- motion (things rise in when a page opens; `backwards` only, since a finished transform animation would
+   make its section the box that position: fixed menus are placed in) --------------------------------- */
+.enter { animation: mark-enter 560ms var(--ease) backwards; }
+.enter-1 { animation: rise 460ms var(--ease) 70ms backwards; }
+.enter-2 { animation: rise 460ms var(--ease) 140ms backwards; }
+.enter-3 { animation: rise 460ms var(--ease) 210ms backwards; }
+@keyframes mark-enter { from { opacity: 0; transform: translateY(12px) scale(0.9); } to { opacity: 1; transform: none; } }
+@keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes pop { from { opacity: 0; transform: scale(0.96); } to { opacity: 1; transform: none; } }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes indet { 0% { margin-left: -30%; } 100% { margin-left: 100%; } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; }
+}
+
+/* Scrollbars as GTK's overlay ones: thin, no track. */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(var(--fg-rgb), 0.2); border-radius: 5px; border: 3px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background-color: rgba(var(--fg-rgb), 0.35); }
+
+:root[data-theme="light"] .dropdown {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='black' stroke-opacity='0.7' stroke-width='1.6'/%3E%3C/svg%3E");
+}

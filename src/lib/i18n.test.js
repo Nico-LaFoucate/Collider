@@ -17,6 +17,8 @@ const zh = DICTIONARIES["zh-CN"];
 // Keys looked up dynamically (labels returned by the Rust backend or placed in data arrays), so
 // the static scanner below cannot see them. Keep this list in sync with those call sites.
 const DYNAMIC_KEYS = [
+  // +page APP_THEMES, ACCENTS, PIECE_STATUS
+  "Very dark", "Lavender", "Blue", "Teal", "Green", "Orange", "Pink", "Slate", "Update available", "Up to date", "Newer than the latest release", "Not installed", "Couldn't check",
   // SupportPanel WAYS
   "Monthly support through Patreon.", "Become a patron",
   "Sponsor directly through GitHub, one-time or recurring.", "Sponsor on GitHub",
@@ -53,6 +55,50 @@ const DYNAMIC_KEYS = [
   "Microsoft .NET Framework 4.8 is now in this prefix.",
   "Microsoft .NET Framework 4.8 is being added to this prefix. If you close Collider now, it stops partway.",
 ];
+
+// In upstream's zh-CN.js, but worded differently or not shown in this interface. Its file is kept whole so that pulling
+// upstream changes stays simple; anything else unused is still reported as stale.
+const UPSTREAM_ONLY = new Set([
+  "by Nico LaFoucate",
+  "Choose the offline package",
+  "Choose the Windows install",
+  "Library",
+  "Not checked — hit Refresh",
+  "Tools",
+  "Collider runs apps from a wine prefix. Point it at one you already have, let Mud Hut build one with Adobe apps at",
+  "Found on this machine:",
+  "No apps detected in this prefix — hit ↻ Refresh.",
+  "Set one up with Mud Hut",
+  "↻ Refresh",
+  "+ Add existing…",
+  "1 app",
+  "Every prefix Collider knows about. The selected one is what the Apps tab launches into.",
+  "Neutron CLI",
+  "No Adobe apps in this prefix. Install other Windows programs below, or add Adobe apps with {mudhut}.",
+  " — launch it there and sign in inside the app, the same as on Windows.",
+  ". It now appears in",
+  "Go to Apps",
+  "Install Adobe apps · choose how to install",
+  "Install →",
+  "Update all in {name} ({n})",
+  "Use a pre-downloaded Adobe offline installer / package.",
+  "← Back to install options",
+  "{n} apps",
+  "Select a prefix on the Prefixes tab first.",
+  "All apps",
+  "Choose a folder…",
+  "Choose a plugin folder (a .vst3 bundle, or a folder of .aex, .prm, .8bf or .aip files)",
+  "Drop plugin files, VST3 plugins, UXP plugins (.ccx), extension packages (.zxp), scripts or a vendor's installer here, or choose them. Neutron puts each where its Windows installer would. Close the Adobe apps before running an installer, and restart an app to load what you added. A whole program goes in from All apps, under Programs.",
+  "Open folder",
+  "How large the app UI renders.",
+  "If an update fails, the backup copy is put back automatically. Neutron recommends the versions it has tested; newer ones show as “not yet tested”, and you can still update to them.",
+  "Keep a backup copy before updating (uses disk space)",
+  "Neutron CLI not installed",
+  "on the Apps page.",
+  "The Neutron CLI is not installed. Use",
+  "Help keep Neutron going",
+  "Copy details",
+]);
 
 function sourceFiles() {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -209,7 +255,7 @@ test("zh-CN: every key used in the source has a non-empty translation", () => {
 test("zh-CN: no stale entries that the source never asks for", () => {
   const files = sourceFiles().map((p) => ({ path: p, text: readFileSync(p, "utf8") }));
   const required = new Set([...staticKeys(files), ...DYNAMIC_KEYS]);
-  const stale = Object.keys(zh).filter((k) => !required.has(k));
+  const stale = Object.keys(zh).filter((k) => !required.has(k) && !UPSTREAM_ONLY.has(k));
   assert.deepEqual(stale, [], `unused zh-CN entries: ${stale.map((k) => JSON.stringify(k)).join(", ")}`);
 });
 

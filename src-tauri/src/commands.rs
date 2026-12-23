@@ -278,6 +278,30 @@ pub async fn plugins_install(prefix: String, files: Vec<String>, app: Option<Str
     off_main(move || crate::neutron::plugins_install(&prefix, &files, app.as_deref()).map_err(estr)).await
 }
 
+/// Plugins tab: what a picked or dropped folder holds (core/plugin_folders.rs): `{items: [{path, how}], skipped}`.
+#[tauri::command]
+pub async fn plugins_expand(path: String) -> Result<Value, String> {
+    off_main(move || Ok(crate::core::plugin_folders::expand(&path))).await
+}
+
+/// Plugins tab: install an unpacked extension panel folder; answers like one `plugins install` verdict.
+#[tauri::command]
+pub async fn plugins_install_cep_folder(prefix: String, folder: String) -> Result<Value, String> {
+    off_main(move || Ok(crate::core::plugin_folders::install_cep_folder(&prefix, &folder))).await
+}
+
+/// Plugins tab → Remove on a plugin: to the Trash, only from the prefix's plugin folders (core/plugin_folders.rs).
+#[tauri::command]
+pub async fn plugins_remove(prefix: String, path: String) -> Result<Value, String> {
+    off_main(move || crate::core::plugin_folders::remove(&prefix, &path)).await
+}
+
+/// Plugins tab → Remove on an "Other programs" row: runs the program's own uninstaller and waits for it.
+#[tauri::command]
+pub async fn program_uninstall(prefix: String, name: String) -> Result<Value, String> {
+    off_main(move || crate::neutron::program_uninstall(&prefix, &name).map_err(estr)).await
+}
+
 /// All apps tab: install a Windows program into the prefix; waits for its installer to finish.
 #[tauri::command]
 pub async fn programs_install(prefix: String, file: String) -> Result<Value, String> {
@@ -507,6 +531,12 @@ pub async fn versions() -> Result<Value, String> {
         Ok(v)
     })
     .await
+}
+
+/// Preferences: compare the installed Neutron pieces with their latest releases, changing nothing.
+#[tauri::command]
+pub async fn check_neutron_updates() -> Result<Value, String> {
+    off_main(|| crate::neutron::check_neutron_updates().map_err(estr)).await
 }
 
 /// Built-in decoration themes for the Appearance panel: each entry is

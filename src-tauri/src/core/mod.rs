@@ -10,3 +10,4 @@ pub mod caption_icons;
 pub mod xdg;
 pub mod links;
 pub mod folder_picker;
+pub mod plugin_folders;

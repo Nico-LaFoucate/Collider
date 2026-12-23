@@ -311,6 +311,96 @@ pub fn plugins_install(prefix: &str, files: &[String], app: Option<&str>) -> any
     run_json_status(&args).map_err(needs_plugins_cli)
 }
 
+/// A `wine` command for `prefix`, run with the wine Neutron itself launches that prefix with (`neutron runtime which
+/// --prefix`), so the prefix's runtime stamp never changes (refused when it would), and the prefix's FONTCONFIG_FILE
+/// from neutron-env.conf (a wine run without it copies the Linux fonts back into the registry). Used only by the
+/// Plugins tab: PlayerDebugMode (core/plugin_folders.rs) and a vendor program's uninstaller.
+fn wine_command(prefix: &str) -> anyhow::Result<Command> {
+    let v = run_json(&["runtime", "which", "--prefix", prefix])?;
+    let wine = v["wine"].as_str().filter(|s| !s.is_empty()).ok_or_else(|| anyhow!("no Wine runtime is installed"))?;
+    if v["would_restamp"] == true {
+        return Err(anyhow!("this prefix was made with another Wine runtime; provision it on the Prefixes page first"));
+    }
+    let mut cmd = clean_command_for(wine);
+    cmd.env("WINEPREFIX", prefix).env("WINEDEBUG", "-all").stdin(Stdio::null());
+    let conf = std::fs::read_to_string(std::path::Path::new(prefix).join("neutron-env.conf")).unwrap_or_default();
+    if let Some(fc) = conf.lines().find_map(|l| l.trim().strip_prefix("FONTCONFIG_FILE=")) {
+        cmd.env("FONTCONFIG_FILE", fc.trim());
+    }
+    Ok(cmd)
+}
+
+/// Wait for a wine child at most `secs`; killed after that.
+fn wait_wine(mut child: std::process::Child, secs: u64, what: &str) -> anyhow::Result<std::process::ExitStatus> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+    loop {
+        if let Some(st) = child.try_wait()? {
+            return Ok(st);
+        }
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            return Err(anyhow!("{what} did not finish in {} minutes", secs / 60));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+}
+
+/// `wine reg import FILE` in `prefix` (`file` is a Windows path).
+pub fn wine_reg_import(prefix: &str, file: &str) -> anyhow::Result<()> {
+    let child = wine_command(prefix)?
+        .args(["reg", "import", file])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .context("could not start wine")?;
+    if wait_wine(child, 120, "the registry update")?.success() { Ok(()) } else { Err(anyhow!("the registry update failed")) }
+}
+
+/// Plugins tab → Remove on an "Other programs" row: uninstall a program a vendor's installer put in the prefix,
+/// the way Windows' "Apps" settings does. A program `programs install` recorded goes through `neutron programs
+/// remove` (it also takes its menu entry away); any other runs Wine's uninstaller on the entry with that exact
+/// DisplayName (`uninstaller --list` gives `key|||name`), which starts the program's own uninstaller and waits
+/// for it. Returns `{ok, name, how: "neutron"|"uninstaller"}`.
+pub fn program_uninstall(prefix: &str, name: &str) -> anyhow::Result<Value> {
+    if let Ok(list) = run_json(&["programs", "list", "--prefix", prefix]) {
+        let known = list["programs"].as_array().is_some_and(|ps| {
+            ps.iter().any(|p| p["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(name)))
+        });
+        if known {
+            run_json(&["programs", "remove", "--prefix", prefix, "--yes", name])?;
+            return Ok(serde_json::json!({"ok": true, "name": name, "how": "neutron"}));
+        }
+    }
+    let out = wine_command(prefix)?
+        .args(["uninstaller", "--list"])
+        .stderr(Stdio::null())
+        .output()
+        .context("could not start wine")?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let keys: Vec<&str> = text
+        .lines()
+        .filter_map(|l| l.split_once("|||"))
+        .filter(|(_, n)| n.trim() == name)
+        .map(|(k, _)| k.trim())
+        .collect();
+    let key = match keys.as_slice() {
+        [k] => *k,
+        [] => return Err(anyhow!("Wine's list of installed programs has no {name:?}; it may be uninstalled already")),
+        _ => return Err(anyhow!("several installed programs are called {name:?}; remove it with Wine's uninstaller")),
+    };
+    let child = wine_command(prefix)?
+        .args(["uninstaller", "--remove", key])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .context("could not start wine")?;
+    // The uninstaller is the vendor's own and may show its window and wait for the user.
+    if !wait_wine(child, 1800, "the uninstaller")?.success() {
+        return Err(anyhow!("{name}'s uninstaller did not finish"));
+    }
+    Ok(serde_json::json!({"ok": true, "name": name, "how": "uninstaller"}))
+}
+
 /// All apps tab: run a program's installer in the prefix (`neutron programs install`). The engine waits for the
 /// installer, then records each program it put in the Start menu and gives it a menu entry: `{ok, programs: [{id,
 /// name, ...}], note?}`. Nothing added comes back as an error carrying the engine's reason. The programs then show in
@@ -347,11 +437,82 @@ pub fn open_prefix_folder(path: &str) -> anyhow::Result<()> {
         return Err(anyhow!("not a folder inside a Neutron prefix: {path}"));
     }
     std::fs::create_dir_all(p).with_context(|| format!("could not create {path}"))?;
-    clean_command_for("xdg-open")
-        .arg(p)
-        .spawn()
-        .context("could not start xdg-open to show the folder")?;
-    Ok(())
+    open_in_file_manager(path)
+}
+
+/// Show a folder in the user's file manager, trying in order until one succeeds:
+///  1. `gio open` — the GIO default for inode/directory (what `gio mime inode/directory` reports;
+///     honours ~/.config/mimeapps.list the same way GTK/GNOME apps do). On non-GNOME sessions
+///     (Hyprland, Sway, …) xdg-open's "generic" mode can pick a different, or broken, handler.
+///  2. `xdg-open`.
+///  3. org.freedesktop.FileManager1.ShowFolders over D-Bus (Nautilus, Dolphin, Nemo, Thunar, …).
+///  4. A known file manager on PATH.
+///
+/// Each launcher gets a few seconds; a non-zero exit moves on to the next. A launcher still running
+/// after that is taken as having opened the window (some stay attached to it).
+fn open_in_file_manager(path: &str) -> anyhow::Result<()> {
+    let uri = format!("file://{}", path.split('/').map(uri_escape).collect::<Vec<_>>().join("/"));
+    let uris_arg = format!("['{uri}']");
+    let attempts: Vec<(&str, Vec<String>)> = vec![
+        ("gio", vec!["open".into(), path.into()]),
+        ("xdg-open", vec![path.into()]),
+        ("gdbus", vec![
+            "call".into(), "--session".into(),
+            "--dest".into(), "org.freedesktop.FileManager1".into(),
+            "--object-path".into(), "/org/freedesktop/FileManager1".into(),
+            "--method".into(), "org.freedesktop.FileManager1.ShowFolders".into(),
+            uris_arg, "".into(),
+        ]),
+        ("nautilus", vec!["--new-window".into(), path.into()]),
+        ("dolphin", vec![path.into()]),
+        ("nemo", vec![path.into()]),
+        ("thunar", vec![path.into()]),
+        ("pcmanfm-qt", vec![path.into()]),
+        ("pcmanfm", vec![path.into()]),
+        ("caja", vec![path.into()]),
+        ("krusader", vec![path.into()]),
+    ];
+    let mut tried = Vec::new();
+    for (bin, args) in attempts {
+        let child = clean_command_for(bin)
+            .args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        let Ok(mut child) = child else { continue }; // not installed
+        tried.push(bin);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        loop {
+            match child.try_wait() {
+                Ok(Some(st)) if st.success() => return Ok(()),
+                Ok(Some(_)) | Err(_) => break,
+                Ok(None) if std::time::Instant::now() > deadline => {
+                    // Still running: it is the file manager itself, or a launcher waiting on it.
+                    std::thread::spawn(move || { let _ = child.wait(); });
+                    return Ok(());
+                }
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(100)),
+            }
+        }
+    }
+    if tried.is_empty() {
+        Err(anyhow!("no file manager found — install one (e.g. Nautilus or Dolphin). The folder is: {path}"))
+    } else {
+        Err(anyhow!("could not open a file manager (tried {}). The folder is: {path}", tried.join(", ")))
+    }
+}
+
+fn uri_escape(seg: &str) -> String {
+    let mut out = String::new();
+    for b in seg.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~!$&()*+,;=:@".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 /// Font verdict for a prefix (`neutron fonts check`). Read-only in the engine — it never starts
@@ -555,6 +716,115 @@ pub fn uninstall(delete_prefixes: bool) -> anyhow::Result<Value> {
 /// Every piece's version (`neutron --version`), for Preferences and bug reports.
 pub fn version() -> anyhow::Result<Value> {
     run_json(&["--version"])
+}
+
+/// Preferences → "Check for updates": what `neutron update` would change, without changing anything. The CLI has
+/// no check of its own, so this asks GitHub for the release it marks Latest of each piece, the same releases
+/// `neutron update` fetches (`_gh_latest`), and compares them with the installed versions (`neutron --version`).
+/// Answers `{ok, pieces: [{id, name, installed, latest, status: "update"|"current"|"newer"|"missing"|"unknown",
+/// error?}], updates: n}`. One request per piece, unauthenticated, like the CLI's.
+pub fn check_neutron_updates() -> anyhow::Result<Value> {
+    let installed = version().unwrap_or_else(|_| serde_json::json!({}));
+    let owner = std::env::var("NEUTRON_GITHUB_OWNER").unwrap_or_else(|_| "Nico-LaFoucate".into());
+    let wine_repo = std::env::var("NEUTRON_WINE_REPO").unwrap_or_else(|_| format!("{owner}/neutron-wine"));
+    // (id, name, repo, installed version, runtime-style numbering)
+    let first_word = |k: &str| installed[k].as_str().and_then(|v| v.split_whitespace().next()).map(str::to_string);
+    let pieces = [
+        ("cli", "Neutron", format!("{owner}/neutron"), first_word("cli"), false),
+        ("neutron_wine", "neutron-wine", wine_repo, first_word("neutron_wine"), true),
+        ("mudhut", "Mud Hut", format!("{owner}/Mud-Hut"), first_word("mudhut"), false),
+        ("collider", "Collider", format!("{owner}/Collider"), Some(env!("CARGO_PKG_VERSION").to_string()), false),
+    ];
+    let mut out = Vec::new();
+    for (id, name, repo, have, runtime) in pieces {
+        let mut piece = serde_json::json!({"id": id, "name": name, "installed": have});
+        match github_latest(&repo) {
+            Ok(latest) => {
+                piece["latest"] = serde_json::json!(latest);
+                piece["status"] = serde_json::json!(match &have {
+                    None => "missing",
+                    Some(h) => match release_cmp(h, &latest, runtime) {
+                        std::cmp::Ordering::Less => "update",
+                        std::cmp::Ordering::Equal => "current",
+                        std::cmp::Ordering::Greater => "newer",
+                    },
+                });
+            }
+            Err(e) => {
+                piece["status"] = serde_json::json!("unknown");
+                piece["error"] = serde_json::json!(e.to_string());
+            }
+        }
+        out.push(piece);
+    }
+    let updates = out.iter().filter(|p| p["status"] == "update" || p["status"] == "missing").count();
+    Ok(serde_json::json!({"ok": true, "pieces": out, "updates": updates}))
+}
+
+/// The tag of the release GitHub marks Latest for `owner/repo`, without a leading "v".
+fn github_latest(repo: &str) -> anyhow::Result<String> {
+    let url = format!("https://api.github.com/repos/{repo}/releases/latest");
+    let out = clean_command_for("curl")
+        .args(["-sS", "--max-time", "20", "-H", "Accept: application/vnd.github+json", "-A", "collider", "-w", "\n%{http_code}"])
+        .arg(&url)
+        .stdin(Stdio::null())
+        .output()
+        .context("could not run curl to ask GitHub")?;
+    let body = String::from_utf8_lossy(&out.stdout);
+    let (json, code) = body.rsplit_once('\n').unwrap_or((&body, ""));
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(anyhow!("could not reach GitHub ({})", err.trim().trim_start_matches("curl: ")));
+    }
+    match code.trim() {
+        "200" => {}
+        "404" => return Err(anyhow!("{repo} has no published release yet")),
+        "403" | "429" => return Err(anyhow!("GitHub's limit on requests from this network is used up for now; try again within the hour")),
+        c => return Err(anyhow!("GitHub answered {c} for {repo}")),
+    }
+    let v: Value = serde_json::from_str(json).context("GitHub's answer was not readable")?;
+    v["tag_name"].as_str().map(|t| t.trim_start_matches('v').to_string()).filter(|t| !t.is_empty())
+        .ok_or_else(|| anyhow!("{repo}'s latest release has no tag"))
+}
+
+/// Order two versions the way the CLI does: semver with pre-releases before their release
+/// (`_release_version_key`), or for neutron-wine every number in turn (`_runtime_version_key`).
+fn release_cmp(a: &str, b: &str, runtime: bool) -> std::cmp::Ordering {
+    let nums = |s: &str| -> Vec<u64> {
+        s.split(|c: char| !c.is_ascii_digit()).filter(|x| !x.is_empty()).filter_map(|x| x.parse().ok()).collect()
+    };
+    if runtime {
+        return nums(a).cmp(&nums(b));
+    }
+    let split = |s: &str| {
+        let (main, pre) = s.trim_start_matches('v').split_once('-').unwrap_or((s.trim_start_matches('v'), ""));
+        (nums(main), pre.to_string())
+    };
+    let ((am, ap), (bm, bp)) = (split(a), split(b));
+    am.cmp(&bm).then_with(|| match (ap.is_empty(), bp.is_empty()) {
+        (true, true) => std::cmp::Ordering::Equal,
+        (true, false) => std::cmp::Ordering::Greater,
+        (false, true) => std::cmp::Ordering::Less,
+        (false, false) => {
+            let ids = |p: &str| p.split('.').map(|x| x.parse::<u64>().map(|n| (0, n, String::new())).unwrap_or((1, 0, x.to_string()))).collect::<Vec<_>>();
+            ids(&ap).cmp(&ids(&bp))
+        }
+    })
+}
+
+#[cfg(test)]
+mod release_cmp_tests {
+    use super::release_cmp;
+    use std::cmp::Ordering::*;
+    #[test]
+    fn orders_like_the_cli() {
+        assert_eq!(release_cmp("1.0.0-beta.9", "1.0.0-beta.48", false), Less);
+        assert_eq!(release_cmp("1.0.0-beta.50", "1.0.0-beta.50", false), Equal);
+        assert_eq!(release_cmp("1.0.0", "1.0.0-rc.1", false), Greater);
+        assert_eq!(release_cmp("0.1.21", "0.1.3", false), Greater);
+        assert_eq!(release_cmp("11.10-231", "11.10-231.2", true), Less);
+        assert_eq!(release_cmp("11.10-247", "11.10-232", true), Greater);
+    }
 }
 
 /// The desktop's display scale as the engine sees it (`neutron display`): `{scale, output,

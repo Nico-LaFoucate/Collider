@@ -158,28 +158,28 @@
   /* ReportDialog's panel, docked bottom-right with no backdrop: the app and the rest of Collider stay usable. */
   .lw { position: fixed; right: 24px; bottom: 24px; z-index: 150; width: min(760px, calc(100vw - 48px)); }
   .lw.hidden { display: none; }
-  .lw-input { padding: 8px 10px; border-radius: 8px; background: rgba(0,0,0,0.35); color: #e8e8ec;
-              border: 1px solid rgba(255,255,255,0.10); font: 12px/1.4 ui-monospace, "JetBrains Mono", "DejaVu Sans Mono", monospace; }
-  /* Below: ReportDialog.svelte's rd-* rules, verbatim except the panel's height (it docks, it does not center). */
-  .rd { width: 100%; max-height: calc(100vh - 48px);
-        padding: 20px 22px; border-radius: 12px; background: #17171c;
-        border: 1px solid rgba(255,255,255,0.12); box-shadow: 0 18px 48px -12px rgba(0,0,0,0.8);
-        display: flex; flex-direction: column; gap: 9px; color: #e8e8ec; min-height: 0; }
-  .rd-title { font-size: 15px; font-weight: 600; color: #f0f0f2; margin-bottom: 2px; }
-  .rd-line { font-size: 12.5px; color: rgba(255,255,255,0.7); line-height: 1.5; }
-  .rd-line.muted { color: rgba(255,255,255,0.45); }
-  .rd-line.ok { color: #7ee2a8; }
-  .rd-warn { font-size: 12.5px; line-height: 1.5; padding: 9px 11px; border-radius: 8px;
-             background: rgba(239,159,39,0.10); border: 1px solid rgba(239,159,39,0.28); color: #f2c374; }
-  .rd-text { flex: 1; min-height: 240px; height: 46vh; resize: none; padding: 10px 12px; border-radius: 8px;
-             background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.10); color: #d8d8de;
-             font: 11.5px/1.45 ui-monospace, "JetBrains Mono", "DejaVu Sans Mono", monospace; white-space: pre;
-             overflow: auto; }
-  .rd-actions { display: flex; gap: 9px; margin-top: 8px; }
-  .rd-primary { padding: 8px 16px; border-radius: 9px; border: 1px solid rgba(49,168,255,0.4);
-                background: rgba(49,168,255,0.16); color: #8fd0ff; font-size: 13px; font-weight: 600; cursor: pointer; }
-  .rd-primary:hover:not(:disabled) { background: rgba(49,168,255,0.24); }
-  .rd-ghost { padding: 8px 14px; border-radius: 9px; border: 1px solid rgba(255,255,255,0.16);
-              background: rgba(255,255,255,0.05); color: #e8e8ec; font-size: 12.5px; cursor: pointer; }
-  .rd-primary:disabled, .rd-ghost:disabled { opacity: 0.45; cursor: default; }
+  .lw-input { padding: 10px 12px; border-radius: 10px; background: rgba(var(--fg-rgb),0.07); color: var(--fg);
+              border: none; font: 13px/1.4 var(--mono); }
+  .lw-input:focus-visible { outline: 2px solid rgba(var(--accent-rgb), 0.6); }
+  .rd { width: 100%; max-width: 760px; max-height: calc(100vh - 48px);
+        padding: 24px; border-radius: 16px; background: var(--dialog-bg);
+        box-shadow: 0 0 0 1px rgba(0,0,0,0.2), 0 12px 40px rgba(0,0,0,0.5);
+        display: flex; flex-direction: column; gap: 10px; color: var(--fg); min-height: 0; animation: pop 240ms var(--ease); }
+  .rd-title { font-size: 19px; font-weight: 800; text-align: center; margin-bottom: 2px; }
+  .rd-line { font-size: 14px; color: rgba(var(--fg-rgb),0.8); line-height: 1.5; }
+  .rd-line.muted { color: var(--dim); }
+  .rd-line.ok { color: var(--success); }
+  .rd-warn { font-size: 13.5px; line-height: 1.5; padding: 10px 12px; border-radius: 10px;
+             background: rgba(205,147,9,0.18); color: #ffe2a8; }
+  .rd-text { flex: 1; min-height: 240px; height: 46vh; resize: none; padding: 12px 14px; border-radius: 10px;
+             background: rgba(var(--fg-rgb),0.05); border: none; color: var(--fg); outline: none;
+             font: 12.5px/1.45 var(--mono); white-space: pre; overflow: auto; }
+  .rd-actions { display: flex; gap: 10px; margin-top: 10px; }
+  .rd-primary, .rd-ghost { flex: 1; min-height: 40px; padding: 8px 14px; border: none; border-radius: 10px;
+                           font-size: 14px; font-weight: 700; cursor: pointer; transition: background-color 160ms ease; }
+  .rd-primary { background: var(--accent-bg); color: #fff; }
+  .rd-primary:hover:not(:disabled) { background: var(--accent-bg-hover); }
+  .rd-ghost { background: var(--btn-bg); color: var(--fg); }
+  .rd-ghost:hover:not(:disabled) { background: var(--btn-hover); }
+  .rd-primary:disabled, .rd-ghost:disabled { opacity: 0.5; cursor: default; }
 </style>
