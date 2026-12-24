@@ -64,6 +64,7 @@ export async function loadComponent(file, { cache }) {
   script = script.replace(/let \{([^}]*)\} = \$props\(\);/, (_, list) => list.split(",").map((x) => x.trim()).filter(Boolean)
     .map((x) => { const [n, d] = x.split(/\s*=\s*/); return `let ${n} = $derived(__props.${n} ?? ${d ?? "undefined"});`; }).join("\n"));
 
+  const writable = (name) => new RegExp(`let ${name} = \\$state\\(`).test(script);   // the script's own state
   let n = 0;
   const { fake } = await import(url("api.js"));
   const { life } = await import(url("host.js"));
@@ -78,7 +79,7 @@ export async function loadComponent(file, { cache }) {
           let c;
           const stop = $effect.root(() => {
             ${script}
-            c = { ${expose.map((e) => `get ${e}() { return ${e}; }`).join(", ")} };
+            c = { ${expose.map((e) => `get ${e}() { return ${e}; }${writable(e) ? `, set ${e}(v) { ${e} = v; }` : ""}`).join(", ")} };
           });
           return { c, props: __props, stop };
         }`, name));

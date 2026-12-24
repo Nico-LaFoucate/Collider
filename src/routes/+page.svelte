@@ -14,7 +14,7 @@
   import PluginsPanel from "$lib/PluginsPanel.svelte";
   import SupportPanel from "$lib/SupportPanel.svelte";
   import { upd, startUpdateChecks, stopUpdateChecks, setUpdateHooks, check, checkNow,
-           runUpdate, runYearlyInstall, targetLabels, anyJob, outcomeFor, ukey } from "$lib/updates.svelte.js";
+           runUpdate, runYearlyInstall, runWizardInstall, targetLabels, anyJob, outcomeFor, ukey } from "$lib/updates.svelte.js";
   import { updateAllPlan, hasVerifiedUpdate, prefixSummary, readyCount, activeUpdate, waitSentence,
            cardView, joinNames, installedLabel, targetLabel, upToSize, downloadDetail, prefixError,
            SPEECH_APPS, SPEECH_LABEL, SPEECH_HELP, rowKey } from "$lib/updates-logic.js";
@@ -71,10 +71,6 @@
           : t("{apps} are updating in “{prefix}”. If you close Collider, the update keeps going, and Collider shows it again when you open it.",
               { apps: names, prefix: pname }));
       }
-    }
-    if (mhInstall.phase === "installing") {
-      jobs.push(t("{app} is installing. If you close Collider now, the install can stop partway, and you would need to start it again.",
-                  { app: mhInstall.name }));
     }
     if (nrun.phase === "running") {
       jobs.push(nrun.kind === "update"
@@ -170,8 +166,9 @@
   // "Loading catalog…" on screen for good.
   let mhCatalogLoad = $state({ phase: "loading", error: null });
   let mhTarget = $state("");  // install target prefix (editable); seeded from $HOME at startup
-  // phase: pick | installing | done | error
-  let mhInstall = $state({ phase: "pick", app: null, name: null, stage: "", pct: 0, msg: "", error: null });
+  // phase: pick | installing | done | error. One install at a time; `prefix`, `name` and `method` are
+  // the ones it was started with. It is also a job on its prefix (upd.jobs).
+  let mhInstall = $state({ phase: "pick", app: null, name: null, method: null, prefix: null, stage: "", pct: 0, msg: "", error: null });
 
   // --- windows / offline source picker ---
   // The source dir the user points Mud Hut at: a Windows install root (drive_c /
@@ -187,10 +184,20 @@
     mhScan.phase === "done" && mhScan.kind !== null &&
     (mhMethod === "windows" || mhMethod === "offline") && mhScan.kind !== mhMethod);
 
-  function openMudHut() { view = "mudhut"; mhMethod = null; mhConfirm = null; mhPlanning = null; resetInstall(); resetSource(); }
-  function backToMethods() { mhMethod = null; mhConfirm = null; mhPlanning = null; resetInstall(); resetSource(); }
+  // Mud Hut opens on the running install, or on how the last one ended until the user leaves that
+  // card; otherwise on the menu.
+  function openMudHut() {
+    view = "mudhut"; mhConfirm = null; mhPlanning = null; resetSource();
+    mhMethod = mhInstall.phase === "pick" ? null : mhInstall.method;
+  }
+  function backToMethods() {
+    if (mhMethod !== "updates") resetInstall();   // the Updates view does not show how it ended
+    mhMethod = null; mhConfirm = null; mhPlanning = null; resetSource();
+  }
+  // The user is done with this install's card. A running install is never forgotten.
   function resetInstall() {
-    mhInstall = { phase: "pick", app: null, name: null, stage: "", pct: 0, msg: "", error: null };
+    if (mhInstall.phase === "installing") return;
+    mhInstall = { phase: "pick", app: null, name: null, method: null, prefix: null, stage: "", pct: 0, msg: "", error: null };
   }
   function resetSource() {
     mhSource = "";
@@ -281,14 +288,18 @@
   }
 
   async function startInstall(app, { speechPacks = false, allowUnverified = false } = {}) {
+    if (mhInstall.phase === "installing") return;
     mhConfirm = null;
     const method = mhMethod;
+    // A registered prefix goes by the path it is registered with: its job is found by that.
+    const bare = (p) => p.replace(/\/+$/, "");
+    const target = prefixes.find((p) => bare(p.path) === bare(mhTarget))?.path ?? mhTarget;
     // download resolves from Adobe; windows/offline install from the scanned source.
     const source = method === "download" ? null : mhSource.trim();
-    mhInstall = { phase: "installing", app: app.id, name: app.name, stage: "starting", pct: 0, msg: "", error: null };
+    mhInstall = { phase: "installing", app: app.id, name: app.name, method, prefix: target, stage: "starting", pct: 0, msg: "", error: null };
     try {
-      const r = await installApp({
-        app: app.id, method, prefix: mhTarget, source, speechPacks, allowUnverified,
+      const r = await runWizardInstall({
+        app: app.id, name: app.name, method, prefix: target, source, speechPacks, allowUnverified,
         onEvent: (ev) => {
           if (ev.event === "progress") {
             if (ev.stage) mhInstall.stage = ev.stage;
@@ -311,7 +322,7 @@
                     note: r?.exit ? (r.message ?? r.reason ?? null) : null };
       // Point the Apps view at the freshly-installed prefix AND persist it — an install into a
       // non-default location used to be forgotten on restart, leaving the library empty.
-      await adoptPrefix(mhTarget);
+      await adoptPrefix(target);
     } catch (e) {
       mhInstall = { ...mhInstall, phase: "error", error: String(e) };
     }
@@ -594,7 +605,7 @@
     const row = act.id ? upd.prefixes[p]?.apps?.find((a) => a.id === act.id) : null;
     openUpdate(p, act.kind, row);
   }
-  function openUpdates() { view = "mudhut"; mhMethod = "updates"; mhConfirm = null; resetInstall(); resetSource(); }
+  function openUpdates() { view = "mudhut"; mhMethod = "updates"; mhConfirm = null; resetSource(); }
 
   // "Last checked Oct 16, 2:02 PM".
   function when(iso) {
@@ -1539,8 +1550,8 @@
               <div class="install-msg" class:install-wait={mhInstall.stage === "waiting"}>{mhInstall.msg}</div>
               {#if mhInstall.detail}<div class="install-msg">{mhInstall.detail}</div>{/if}
               <div class="signin-d">
-                {#if mhMethod === "download"}{$tr('Downloading + installing genuine {name} from Adobe.', { name: mhInstall.name })}
-                {:else if mhMethod === "windows"}{$tr('Copying {name} from your Windows install and provisioning the prefix.', { name: mhInstall.name })}
+                {#if mhInstall.method === "download"}{$tr('Downloading + installing genuine {name} from Adobe.', { name: mhInstall.name })}
+                {:else if mhInstall.method === "windows"}{$tr('Copying {name} from your Windows install and provisioning the prefix.', { name: mhInstall.name })}
                 {:else}{$tr('Installing {name} from the offline package.', { name: mhInstall.name })}{/if}
                 {$tr('This takes a while — safe to leave running.')}
               </div>
@@ -1548,9 +1559,9 @@
           {:else if mhInstall.phase === "done"}
             <div class="signin-card">
               <div class="signin-h">✓ {$tr("{name} installed", { name: mhInstall.name })}</div>
-              <div class="signin-d">{$tr('Installed into')} {mhTarget}{$tr('. It now appears in')} <b>{$tr('Apps')}</b>{$tr(' — launch it there and sign in inside the app, the same as on Windows.')}</div>
+              <div class="signin-d">{$tr('Installed into')} {mhInstall.prefix}{$tr('. It now appears in')} <b>{$tr('Apps')}</b>{$tr(' — launch it there and sign in inside the app, the same as on Windows.')}</div>
               {#if mhInstall.note}<div class="signin-d warn">{mhInstall.note}</div>{/if}
-              <button class="primary" onclick={openApps}>{$tr('Go to Apps')}</button>
+              <button class="primary" onclick={() => { resetInstall(); openApps(); }}>{$tr('Go to Apps')}</button>
               <button class="ghost" onclick={resetInstall}>{$tr('Install another')}</button>
             </div>
           {:else if mhInstall.phase === "error"}

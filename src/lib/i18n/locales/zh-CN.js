@@ -72,7 +72,6 @@ export default {
   "Wine configuration": "Wine 配置",
   "{apps} are updating in “{prefix}”. If you close Collider, the update keeps going, and Collider shows it again when you open it.": "{apps} 正在“{prefix}”里更新。关闭 Collider 后更新仍会继续，下次打开时会再次显示进度。",
   "{app} is installing in “{prefix}”. If you close Collider now, the install can stop partway, and you would need to start it again.": "{app} 正在“{prefix}”里安装。现在关闭 Collider 会让安装中途停止，将需要重新开始。",
-  "{app} is installing. If you close Collider now, the install can stop partway, and you would need to start it again.": "{app} 正在安装。现在关闭 Collider 会让安装中途停止，将需要重新开始。",
   "{app} is updating in “{prefix}”. If you close Collider, the update keeps going, and Collider shows it again when you open it.": "{app} 正在“{prefix}”里更新。关闭 Collider 后更新仍会继续，下次打开时会再次显示进度。",
   "{names} are installed.": "已安装 {names}。",
   "{name} is installed.": "{name} 已安装。",

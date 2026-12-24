@@ -96,3 +96,66 @@ test("an old prefix's failed answer says nothing about the new one", async () =>
   assert.equal(c.error, null);
   assert.equal(c.info.wineprefix, B);
 });
+
+const MH = ["view", "mhMethod", "mhInstall", "mhTarget", "openMudHut", "backToMethods", "openUpdates", "startInstall",
+            "resetInstall", "openApps", "busyJobs", "prefixActive", "lockFor"];
+
+test("a Mud Hut install stays in view, guarded and locked until it ends, and its failure is shown", async () => {
+  const install = deferred();
+  const { c, close } = await start(MH, { installApp: () => install.promise });
+  c.openMudHut(); c.mhMethod = "offline"; c.mhTarget = `${B}/`;
+  const done = c.startInstall({ id: "premiere", name: "Premiere Pro" });
+  await settle();
+  // The prefix is in use, by the path the Prefixes tab knows it by.
+  assert.ok(c.prefixActive(B), "Provision, Remove and the rest wait");
+  assert.equal(c.prefixActive(A), null);
+  assert.match(c.lockFor(B), /Wait for the Premiere Pro install to finish/);
+  for (const go of [c.openApps, c.openMudHut, c.backToMethods, c.openUpdates, c.resetInstall, c.openMudHut]) {
+    go(); await settle();
+    assert.equal(c.mhInstall.phase, "installing");
+    assert.deepEqual(c.busyJobs().map((j) => /Premiere Pro is installing in “Adobe 2026”/.test(j)), [true]);
+  }
+  assert.equal(c.mhMethod, "offline", "Mud Hut opens on the running install");
+  assert.equal(close(), true, "closing asks first");
+  c.openApps();
+  install.reject(new Error("disk full"));
+  await done; await settle();
+  assert.equal(c.prefixActive(B), null);
+  assert.deepEqual(c.busyJobs(), []);
+  c.openUpdates(); c.backToMethods();                 // not the place where the failure is shown
+  c.openMudHut();
+  assert.equal(c.mhInstall.phase, "error");
+  assert.match(c.mhInstall.error, /disk full/);
+  c.backToMethods();                                  // seen, and left
+  assert.equal(c.mhInstall.phase, "pick");
+});
+
+test("an install is reported for the prefix and app it was started with", async () => {
+  const install = deferred();
+  const { c } = await start(MH, { installApp: () => install.promise });
+  c.openMudHut(); c.mhMethod = "download"; c.mhTarget = B;
+  const done = c.startInstall({ id: "premiere", name: "Premiere Pro" });
+  await settle();
+  c.mhTarget = "/home/u/other";
+  await c.startInstall({ id: "photoshop", name: "Photoshop" });       // one at a time
+  assert.equal(named("installApp").length, 1);
+  install.resolve({ ok: true });
+  await done; await settle();
+  assert.deepEqual([c.mhInstall.phase, c.mhInstall.name, c.mhInstall.prefix], ["done", "Premiere Pro", B]);
+  assert.deepEqual(named("addPrefix").map((x) => x[1]), [B]);
+});
+
+test("an install waits for the update running in its prefix", async () => {
+  const update = deferred();
+  const { c } = await start(MH, { updateAdobeApps: () => update.promise, installApp: () => ({ ok: true }) });
+  const { runUpdate } = await store("updates.svelte.js");
+  const running = runUpdate({ prefix: B, apps: ["photoshop"] });
+  c.openMudHut(); c.mhMethod = "download"; c.mhTarget = B;
+  await c.startInstall({ id: "premiere", name: "Premiere Pro" });
+  assert.equal(named("installApp").length, 0);
+  assert.equal(c.mhInstall.phase, "error");
+  assert.match(c.mhInstall.error, /Wait for the .* update to finish/);
+  update.resolve({ event: "result", ok: true, apps: [] });
+  await running;
+  assert.equal(upd.jobs[B], undefined);
+});
