@@ -256,9 +256,15 @@ export async function appimagePath() {
   return await invoke("appimage_path");
 }
 
-/** `neutron uninstall`. Prefixes are deleted only when deletePrefixes is true. */
-export async function neutronUninstall(deletePrefixes) {
-  return await invoke("neutron_uninstall", { deletePrefixes });
+/** What an uninstall would touch: { prefixes: [every prefix Neutron knows], ... }. Removes nothing. */
+export async function neutronUninstallPlan() {
+  return await invoke("neutron_uninstall_plan");
+}
+
+/** `neutron uninstall`, after moving `trashPrefixes` (the paths the user was shown) to the trash. Resolves with
+ *  { ok, removed, failed, prefixes_not_removed, prefixes_trashed }; `ok:false` when `failed` stayed behind. */
+export async function neutronUninstall(trashPrefixes = []) {
+  return await invoke("neutron_uninstall", { trashPrefixes });
 }
 
 // --- Mud Hut installer: app catalog + streaming install ------------------------

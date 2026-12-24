@@ -433,7 +433,7 @@ export default {
   "dialogs": "对话框",
   " · stored in {dir}": " · 存储于 {dir}",
   "(not a Windows step)": "（不是 Windows 标准缩放档位）",
-  "Also delete my prefixes (the Adobe apps and their settings)": "同时删除我的前缀（Adobe 应用及其设置）",
+  "Also move my prefixes to the trash (the Adobe apps and their settings)": "同时把我的前缀移到回收站（Adobe 应用及其设置）",
   "Applied to the prefix on launch —": "启动时应用到该前缀——",
   "Auto": "自动",
   "Auto (match desktop)": "自动（匹配桌面）",
@@ -453,6 +453,11 @@ export default {
   "Language": "语言",
   "matches your desktop's scale. Best results: set the same scale in your desktop's display settings.": "会跟随桌面的缩放比例。最佳效果：在桌面的显示设置里设置相同的缩放比例。",
   "Neutron CLI not installed": "Neutron CLI 未安装",
+  "Looking for Neutron's prefixes…": "正在查找 Neutron 的前缀…",
+  "Neutron is being uninstalled. If you close Collider now, it can stop partway.": "正在卸载 Neutron。现在关闭 Collider 可能会让卸载中途停止。",
+  "Neutron is only partly uninstalled ({n} items removed). These could not be removed:": "Neutron 只卸载了一部分（移除了 {n} 项）。以下项目无法移除：",
+  "These are all of Neutron's prefixes, also any that are not in Collider's list. You can restore them from your file manager's Trash until you empty it.": "这些是 Neutron 的所有前缀，包括不在 Collider 列表里的。在清空回收站之前，你都可以从文件管理器的回收站里还原它们。",
+  "Uninstalling Neutron…": "正在卸载 Neutron…",
   "Neutron was uninstalled ({n} items removed).": "Neutron 已卸载（移除了 {n} 项）。",
   "on the Apps page.": "“所有应用”页面上的",
   "Pick a style or import your own — a folder with": "选一个样式，或导入自己的：一个文件夹，里面是按",
@@ -468,6 +473,7 @@ export default {
   "While it is open, Collider checks with Adobe about once a day which versions of your Adobe apps are available. It sends no account or file information. Nothing installs until you choose to update.": "Collider 运行时每天会向 Adobe 查询一次你的 Adobe 应用有哪些可用版本。不会发送任何账号或文件信息。只有你选择更新时才会安装。",
   "Window buttons (_ □ X)": "窗口按钮（_ □ X）",
   "Window decoration theme": "窗口装饰主题",
+  "Your prefixes are in the trash.": "你的前缀已移到回收站。",
   "Your prefixes were kept.": "你的前缀已保留。",
 
   // ---- 支持与报告 ----

@@ -459,10 +459,23 @@ pub fn appimage_path() -> Option<String> {
     std::env::var("APPIMAGE").ok().filter(|p| !p.is_empty())
 }
 
-/// `neutron uninstall`; the confirmation (and the separate prefixes question) is the UI's.
+/// What an uninstall would touch, for its confirmation: `prefixes` is every prefix Neutron knows.
 #[tauri::command]
-pub async fn neutron_uninstall(delete_prefixes: bool) -> Result<Value, String> {
-    off_main(move || crate::neutron::uninstall(delete_prefixes).map_err(estr)).await
+pub async fn neutron_uninstall_plan() -> Result<Value, String> {
+    off_main(|| crate::neutron::uninstall_plan().map_err(estr)).await
+}
+
+/// `neutron uninstall`; the confirmation (and the separate prefixes question) is the UI's.
+/// `trash_prefixes`: the prefixes it listed, moved to the trash first and forgotten here.
+#[tauri::command]
+pub async fn neutron_uninstall(trash_prefixes: Vec<String>) -> Result<Value, String> {
+    off_main(move || {
+        crate::neutron::uninstall(&trash_prefixes, |p| {
+            let _ = crate::core::prefixes::remove(p);
+        })
+        .map_err(estr)
+    })
+    .await
 }
 
 /// Every piece's version, plus Collider's own. `cli: null` means the CLI is not installed.

@@ -3,7 +3,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { updateSummary, shouldUpdateAgain } from "./neutron-logic.js";
+import { updateSummary, shouldUpdateAgain, uninstallSummary } from "./neutron-logic.js";
 
 const NEEDS = { ok: false, min_cli: "1.0.0-beta.70", reason: "neutron-wine 11.10-300 needs Neutron CLI 1.0.0-beta.70 or newer (this is 1.0.0-beta.59)",
                 hint: "Run `neutron update` again: it updates the CLI first" };
@@ -50,4 +50,18 @@ test("the update runs again by itself only when it just installed the newer Neut
   assert.equal(shouldUpdateAgain(r({ status: "package" }), "1.0.0-beta.58"), false, "the package manager updates it");
   assert.equal(shouldUpdateAgain({ ok: true, steps: steps({ version: "1.0.0-beta.70" }) }, "1.0.0-beta.59"), false);
   assert.equal(shouldUpdateAgain(r({ version: "1.0.0-beta.70" }), null), false);
+});
+
+test("uninstall: what was removed, and where the prefixes are", () => {
+  assert.deepEqual(uninstallSummary({ ok: true, removed: 12, failed: [], prefixes_not_removed: ["/p"], prefixes_trashed: [] }),
+                   [{ text: "Neutron was uninstalled (12 items removed). Your prefixes were kept.", warn: false }]);
+  assert.deepEqual(uninstallSummary({ ok: true, removed: 12, failed: [], prefixes_not_removed: [], prefixes_trashed: ["/p"] }),
+                   [{ text: "Neutron was uninstalled (12 items removed). Your prefixes are in the trash.", warn: false }]);
+});
+
+test("an uninstall that left something behind is not reported as done, and names each path", () => {
+  const s = uninstallSummary({ ok: false, removed: 11, failed: ["/a: Permission denied", "/b: busy"], prefixes_not_removed: [] });
+  assert.deepEqual(s.map((l) => l.warn), [true, true, true]);
+  assert.ok(!s[0].text.includes("was uninstalled"), s[0].text);
+  assert.deepEqual(s.slice(1).map((l) => l.text), ["/a: Permission denied", "/b: busy"]);
 });

@@ -2,14 +2,14 @@
   import { t, tr, locale, setLocale, resolveLocale, systemLocale, LOCALE_LABELS, listSeparator, joinComma, joinAnd, splitPlaceholder } from "$lib/i18n";
   import { prefixInfo, doctor, listApps,
            getSettings, setSettings, settingsLocation, detectScale, getThemePresets, getIconSets,
-           importIconSet, versions, neutronSetup, neutronUninstall, appimagePath,
+           importIconSet, versions, neutronSetup, neutronUninstall, neutronUninstallPlan, appimagePath,
            mudhutApps, installApp, workingPrefix,
            listPrefixes, discoverPrefixes, addPrefix, removePrefix, renamePrefix,
            selectPrefix, provisionPrefix, fontsCheck, fontsRepair, programsInstall, programsDotnet, chooseFolder,
            programsPrefixTarget, createProgramsPrefix, openPrefixTool, trashPrefix } from "$lib/api.js";
   import AppCard from "$lib/AppCard.svelte";
   import { versionChoice, untestedOnlyChoice, mudHutTarget, newPrefixPath, UNTESTED_HELP } from "$lib/install-choice.js";
-  import { updateSummary, shouldUpdateAgain } from "$lib/neutron-logic.js";
+  import { updateSummary, shouldUpdateAgain, uninstallSummary } from "$lib/neutron-logic.js";
   import UpdateDialog from "$lib/UpdateDialog.svelte";
   import ReportDialog from "$lib/ReportDialog.svelte";
   import PluginsPanel from "$lib/PluginsPanel.svelte";
@@ -84,6 +84,9 @@
       jobs.push(nrun.kind === "update"
         ? t("Neutron is updating. If you close Collider now, the update stops partway.")
         : t("Neutron is being set up. If you close Collider now, setup stops partway."));
+    }
+    if (uninstalling) {
+      jobs.push(t("Neutron is being uninstalled. If you close Collider now, it can stop partway."));
     }
     if (progInstall.running) {
       jobs.push(t("{program} is installing a program. Close Collider after its installer finishes.",
@@ -350,7 +353,11 @@
   let downloadedCopy = $state(null);
   let confirmUninstall = $state(false);
   let uninstallPrefixes = $state(false);
+  let uninstallPlan = $state(null);     // what it would touch ({ prefixes }) or { error }; null while asking
+  let uninstalling = $state(false);
   let uninstalled = $state(null);       // the uninstall result, once it has run
+  let uninstallError = $state(null);
+  let prefError = $state(null);         // a setting or icon import that failed, shown on the Preferences page
 
   async function loadVersions() {
     try { vers = await versions(); } catch (_) { vers = { cli: null }; }
@@ -390,11 +397,29 @@
     }
   }
 
+  // The dialog names every prefix Neutron knows, also ones that are not in Collider's list, before the user
+  // decides about them.
+  async function askUninstall() {
+    confirmUninstall = true; uninstallPrefixes = false; uninstallPlan = null; uninstallError = null; uninstalled = null;
+    try { uninstallPlan = await neutronUninstallPlan(); }
+    catch (e) { uninstallPlan = { error: String(e) }; }
+  }
+
   async function runUninstall() {
-    confirmUninstall = false;
-    try { uninstalled = await neutronUninstall(uninstallPrefixes); }
-    catch (e) { error = String(e); }
+    const trash = uninstallPrefixes ? uninstallPlan?.prefixes ?? [] : [];
+    confirmUninstall = false; uninstalling = true;
+    try { uninstalled = await neutronUninstall(trash); }
+    catch (e) { uninstallError = String(e); }
+    uninstalling = false;
     await loadVersions();
+    if (!trash.length) return;
+    // Prefixes went to the trash, also when it stopped partway: leave the ones that are gone.
+    await loadPrefixes();
+    try {
+      const wp = await workingPrefix();
+      prefix = wp.prefix; prefixValid = wp.valid;
+    } catch (_) {}
+    if (prefixValid) await refresh(); else { info = null; health = null; apps = []; programs = []; }
   }
 
   // --- Appearance / decoration theme ---
@@ -482,13 +507,13 @@
       dir = await chooseFolder(t("Choose a folder with close / min / max / restore icons"));
     } catch (_) { return; }
     if (!dir) return;
-    importing = true;
+    importing = true; prefError = null;
     try {
       await importIconSet(dir);
       iconSets = await getIconSets();          // now includes "custom"
       settings.button_icon_set = "custom";
       await saveSettings();
-    } catch (e) { error = String(e); }
+    } catch (e) { prefError = String(e); }
     importing = false;
   }
   // Title-bar + menu text-on-bg contrast warnings (WCAG-ish; < 4.5 is low).
@@ -834,7 +859,7 @@
   }
 
   async function openPreferences() {
-    view = "preferences";
+    view = "preferences"; prefError = null;
     loadVersions();
     try { detectedScale = await detectScale(); } catch (_) { detectedScale = null; }
     try { themePresets = await getThemePresets(); } catch (_) { themePresets = []; }
@@ -858,7 +883,8 @@
     try {
       const { prefixes: _registry, selected_prefix: _selected, ...prefs } = settings;
       await setSettings(prefs);
-    } catch (e) { error = String(e); }
+      prefError = null;
+    } catch (e) { prefError = String(e); }
   }
 
   // Language comes from Collider's settings (config.json → language). null/empty follows the
@@ -1690,6 +1716,10 @@
         <div class="subtitle">{$tr('Collider settings')}{settingsDir ? $tr(' · stored in {dir}', { dir: settingsDir }) : ""}</div>
       </div>
     </header>
+    <!-- Above the scrolling part: it is seen wherever the user is on the page. -->
+    {#if prefError}
+      <div class="banner err">{prefError}</div>
+    {/if}
     <div class="scroll">
       <section class="prefs">
         <div class="pref-group">
@@ -1860,29 +1890,44 @@
           {:else if nrun.phase === "error" && nrun.kind === "update"}
             <div class="pref-desc warn">⚠ {nrun.error}</div>
           {/if}
-          {#if uninstalled}
-            <div class="pref-desc">{$tr('Neutron was uninstalled ({n} items removed).', { n: uninstalled.removed })}
-              {#if uninstalled.prefixes_not_removed?.length} {$tr('Your prefixes were kept.')}{/if}</div>
+          {#if uninstalling}
+            <div class="pref-desc">{$tr('Uninstalling Neutron…')}</div>
+          {:else if uninstallError}
+            <div class="pref-desc warn">⚠ {uninstallError}</div>
+          {:else if uninstalled}
+            {#each uninstallSummary(uninstalled, $tr) as line}
+              <div class="pref-desc" class:warn={line.warn} style="overflow-wrap:anywhere;">{line.text}</div>
+            {/each}
           {/if}
           <div class="pref-row">
             <!-- "Update Neutron", not "Update": Adobe app updates have their own buttons. The two
                  never run together here (Neutron's update re-provisions prefixes); Mud Hut's prefix
                  lock is what keeps them apart for real. -->
             <button class="ghost-btn" onclick={() => runNeutron("update")}
-                    disabled={!vers?.cli || nrun.phase === "running" || anyJob()}
+                    disabled={!vers?.cli || nrun.phase === "running" || uninstalling || anyJob()}
                     title={anyJob() ? $tr("Wait for the Adobe app update to finish.") : ""}>
               {nrun.phase === "running" && nrun.kind === "update" ? $tr("Updating…") : $tr("Update Neutron")}
             </button>
-            <button class="ghost-btn" onclick={() => { confirmUninstall = true; uninstallPrefixes = false; }}
-                    disabled={!vers?.cli || nrun.phase === "running"}>{$tr('Uninstall…')}</button>
+            <button class="ghost-btn" onclick={askUninstall}
+                    disabled={!vers?.cli || nrun.phase === "running" || uninstalling}>{$tr('Uninstall…')}</button>
           </div>
           {#if confirmUninstall}
             <div class="confirm">
               <div>{$tr("This removes Neutron's runtime, downloads, logs, menu entries and icons, file associations, the KWin script and rule, the neutron command, Mud Hut, and Collider itself with its settings. ntsync stays on.")}</div>
-              <label class="radio">
-                <input type="checkbox" bind:checked={uninstallPrefixes} />
-                {$tr('Also delete my prefixes (the Adobe apps and their settings)')}
-              </label>
+              {#if !uninstallPlan}
+                <div class="muted">{$tr("Looking for Neutron's prefixes…")}</div>
+              {:else if uninstallPlan.error}
+                <div class="pref-desc warn" style="margin:0;">⚠ {uninstallPlan.error}</div>
+              {:else if uninstallPlan.prefixes.length}
+                <label class="radio">
+                  <input type="checkbox" bind:checked={uninstallPrefixes} />
+                  {$tr('Also move my prefixes to the trash (the Adobe apps and their settings)')}
+                </label>
+                <div class="muted">{$tr("These are all of Neutron's prefixes, also any that are not in Collider's list. You can restore them from your file manager's Trash until you empty it.")}</div>
+                <ul class="sel" style="margin:0; padding-left:18px;">
+                  {#each uninstallPlan.prefixes as p}<li>{p}</li>{/each}
+                </ul>
+              {/if}
               <div class="pref-row">
                 <button class="ghost-btn danger" onclick={runUninstall}>{$tr('Uninstall')}</button>
                 <button class="ghost-btn" onclick={() => (confirmUninstall = false)}>{$tr('Cancel')}</button>

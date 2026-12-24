@@ -34,3 +34,16 @@ export function shouldUpdateAgain(result, before) {
   const cli = stepOf(result, "cli");
   return !!(result?.needs_newer_cli && before && cli?.version && cli.version !== before && cli.status !== "package");
 }
+
+/** What a finished uninstall says: [{ text, warn }]. `ok:false`: what is in `failed` is still there. */
+export function uninstallSummary(result, t = defaultTranslate) {
+  const n = result?.removed ?? 0;
+  const failed = result?.failed ?? [];
+  const partly = result?.ok === false || failed.length > 0;
+  const parts = [partly ? t("Neutron is only partly uninstalled ({n} items removed). These could not be removed:", { n })
+                        : t("Neutron was uninstalled ({n} items removed).", { n })];
+  const prefixes = result?.prefixes_trashed?.length ? t("Your prefixes are in the trash.")
+    : result?.prefixes_not_removed?.length ? t("Your prefixes were kept.") : null;
+  if (prefixes) parts[partly ? "unshift" : "push"](prefixes);
+  return [{ text: parts.join(" "), warn: partly }, ...failed.map((f) => ({ text: String(f), warn: true }))];
+}
