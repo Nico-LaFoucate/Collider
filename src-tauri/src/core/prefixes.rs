@@ -226,18 +226,23 @@ pub fn add(path: &str, name: Option<&str>) -> Result<String, String> {
     if !is_prefix(Path::new(path)) {
         return Err(format!("not a wine prefix (no drive_c): {path}"));
     }
-    let label = name.map(str::to_string).unwrap_or_else(|| suggest_name(path));
-    save(|s| {
-        if let Some(e) = s.prefixes.iter_mut().find(|e| e.path == path) {
-            e.name = label.clone();
-        } else {
-            s.prefixes.push(PrefixEntry { name: label.clone(), path: path.to_string() });
-        }
-        if s.selected_prefix.is_none() {
-            s.selected_prefix = Some(path.to_string());
-        }
-    })?;
+    save(|s| register(s, path, name))?;
     Ok(path.to_string())
+}
+
+/// A prefix that is already registered keeps the name the user gave it unless `name` is a new one.
+fn register(s: &mut settings::Settings, path: &str, name: Option<&str>) {
+    if let Some(e) = s.prefixes.iter_mut().find(|e| e.path == path) {
+        if let Some(n) = name {
+            e.name = n.to_string();
+        }
+    } else {
+        let name = name.map(str::to_string).unwrap_or_else(|| suggest_name(path));
+        s.prefixes.push(PrefixEntry { name, path: path.to_string() });
+    }
+    if s.selected_prefix.is_none() {
+        s.selected_prefix = Some(path.to_string());
+    }
 }
 
 /// Forget a prefix. Removes the registry entry ONLY — never touches the prefix on disk, which
@@ -300,6 +305,18 @@ mod tests {
         let p = dir.to_string_lossy().into_owned();
         assert_eq!(normalize(&p, None).unwrap(), p);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Every Mud Hut install registers its target again: that must not undo the user's name for it.
+    #[test]
+    fn registering_a_known_prefix_again_keeps_its_name() {
+        let mut s = settings::Settings::default();
+        register(&mut s, "/mnt/big/Adobe", None);
+        assert_eq!((s.prefixes[0].name.as_str(), s.selected_prefix.as_deref()), ("Adobe", Some("/mnt/big/Adobe")));
+        register(&mut s, "/mnt/big/Adobe", Some("Client work"));
+        register(&mut s, "/mnt/big/Adobe", None);
+        assert_eq!(s.prefixes.len(), 1);
+        assert_eq!(s.prefixes[0].name, "Client work");
     }
 
     /// Not a prefix, so nothing is written to the settings; the message shows the expanded path.

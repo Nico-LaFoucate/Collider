@@ -23,3 +23,16 @@ export function versionChoice(plan) {
 export function untestedOnlyChoice(error) {
   return error?.code === "unverified" ? { tested: null, newest: { label: null } } : null;
 }
+
+/** Where "Install into" starts: the prefix in use, so an app joins the user's other apps. The default
+ *  folder for a new prefix only when no prefix is in use (`valid`: its folder is there). */
+export const mudHutTarget = (selected, valid, defaultNew) => (valid && selected ? selected : defaultNew);
+
+/** The folder suggested for a new prefix: the default, or "<default>-2", "-3", ... when a known prefix
+ *  (`taken`: their paths) is already there. */
+export function newPrefixPath(defaultNew, taken) {
+  if (!defaultNew) return "";
+  let path = defaultNew;
+  for (let n = 2; taken.includes(path); n++) path = `${defaultNew}-${n}`;
+  return path;
+}

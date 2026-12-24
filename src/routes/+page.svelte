@@ -8,7 +8,7 @@
            selectPrefix, provisionPrefix, fontsCheck, fontsRepair, programsInstall, programsDotnet, chooseFolder,
            programsPrefixTarget, createProgramsPrefix, openPrefixTool, trashPrefix } from "$lib/api.js";
   import AppCard from "$lib/AppCard.svelte";
-  import { versionChoice, untestedOnlyChoice, UNTESTED_HELP } from "$lib/install-choice.js";
+  import { versionChoice, untestedOnlyChoice, mudHutTarget, newPrefixPath, UNTESTED_HELP } from "$lib/install-choice.js";
   import UpdateDialog from "$lib/UpdateDialog.svelte";
   import ReportDialog from "$lib/ReportDialog.svelte";
   import PluginsPanel from "$lib/PluginsPanel.svelte";
@@ -169,7 +169,8 @@
   // The catalog request: phase loading | done | error. Without it a failed `mudhut apps` left
   // "Loading catalog…" on screen for good.
   let mhCatalogLoad = $state({ phase: "loading", error: null });
-  let mhTarget = $state("");  // install target prefix (editable); seeded from $HOME at startup
+  let mhTarget = $state("");  // install target prefix: the one in use unless the user picks another (resetTarget)
+  let mhNew = $state(false);  // "New prefix…" chosen under "Install into": the path field shows
   // phase: pick | installing | done | error
   let mhInstall = $state({ phase: "pick", app: null, name: null, stage: "", pct: 0, msg: "", error: null });
 
@@ -187,8 +188,13 @@
     mhScan.phase === "done" && mhScan.kind !== null &&
     (mhMethod === "windows" || mhMethod === "offline") && mhScan.kind !== mhMethod);
 
-  function openMudHut() { view = "mudhut"; mhMethod = null; mhConfirm = null; mhPlanning = null; resetInstall(); resetSource(); }
+  function openMudHut() { view = "mudhut"; mhMethod = null; mhConfirm = null; mhPlanning = null; resetInstall(); resetSource(); resetTarget(); }
   function backToMethods() { mhMethod = null; mhConfirm = null; mhPlanning = null; resetInstall(); resetSource(); }
+  function resetTarget() { mhNew = false; mhTarget = mudHutTarget(prefix, prefixValid, defaultNewPrefix); }
+  function pickTarget(path) {
+    mhNew = !path;
+    mhTarget = path || newPrefixPath(defaultNewPrefix, [...prefixes, ...discovered].map((p) => p.path));
+  }
   function resetInstall() {
     mhInstall = { phase: "pick", app: null, name: null, stage: "", pct: 0, msg: "", error: null };
   }
@@ -285,10 +291,11 @@
     const method = mhMethod;
     // download resolves from Adobe; windows/offline install from the scanned source.
     const source = method === "download" ? null : mhSource.trim();
-    mhInstall = { phase: "installing", app: app.id, name: app.name, stage: "starting", pct: 0, msg: "", error: null };
+    const target = mhTarget;   // "Install into" can change while this runs
+    mhInstall = { phase: "installing", app: app.id, name: app.name, prefix: target, stage: "starting", pct: 0, msg: "", error: null };
     try {
       const r = await installApp({
-        app: app.id, method, prefix: mhTarget, source, speechPacks, allowUnverified,
+        app: app.id, method, prefix: target, source, speechPacks, allowUnverified,
         onEvent: (ev) => {
           if (ev.event === "progress") {
             if (ev.stage) mhInstall.stage = ev.stage;
@@ -311,7 +318,7 @@
                     note: r?.exit ? (r.message ?? r.reason ?? null) : null };
       // Point the Apps view at the freshly-installed prefix AND persist it — an install into a
       // non-default location used to be forgotten on restart, leaving the library empty.
-      await adoptPrefix(mhTarget);
+      await adoptPrefix(target);
     } catch (e) {
       mhInstall = { ...mhInstall, phase: "error", error: String(e) };
     }
@@ -505,7 +512,7 @@
       prefix = wp.prefix;
       prefixValid = wp.valid;
       defaultNewPrefix = wp.default_new ?? "";
-      if (!mhTarget) mhTarget = defaultNewPrefix;
+      resetTarget();
       await loadPrefixes();
       if (!wp.valid) loadProgramsTarget();
     } catch (e) {
@@ -594,7 +601,7 @@
     const row = act.id ? upd.prefixes[p]?.apps?.find((a) => a.id === act.id) : null;
     openUpdate(p, act.kind, row);
   }
-  function openUpdates() { view = "mudhut"; mhMethod = "updates"; mhConfirm = null; resetInstall(); resetSource(); }
+  function openUpdates() { view = "mudhut"; mhMethod = "updates"; mhConfirm = null; resetInstall(); resetSource(); resetTarget(); }
 
   // "Last checked Oct 16, 2:02 PM".
   function when(iso) {
@@ -1493,6 +1500,26 @@
              the same as on Windows. -->
         <section class="mudhut">
           <button class="link-back" onclick={backToMethods}>{$tr('← Back to install options')}</button>
+          <!-- The registered prefixes, and "New prefix…" with its folder as an explicit choice. -->
+          {#snippet installInto()}
+            {@const known = prefixes.filter((p) => p.valid)}
+            {@const picked = !mhNew && known.some((p) => p.path === mhTarget)}
+            <div class="mh-target">
+              <label for="mh-into">{$tr('Install into')}</label>
+              {#if known.length}
+                <select id="mh-into" class="scale-select" value={picked ? mhTarget : ""}
+                        onchange={(e) => pickTarget(e.currentTarget.value)}>
+                  {#each known as p (p.path)}
+                    <option value={p.path}>{p.name} · {p.path}</option>
+                  {/each}
+                  <option value="">{$tr('New prefix…')}</option>
+                </select>
+              {/if}
+              {#if !picked}
+                <input bind:value={mhTarget} spellcheck="false" aria-label={$tr('Install into')} />
+              {/if}
+            </div>
+          {/snippet}
           {#if mhInstall.phase === "installing"}
             <div class="signin-card">
               <div class="signin-h">{$tr("Installing {name}…", { name: mhInstall.name })}</div>
@@ -1511,7 +1538,7 @@
           {:else if mhInstall.phase === "done"}
             <div class="signin-card">
               <div class="signin-h">✓ {$tr("{name} installed", { name: mhInstall.name })}</div>
-              <div class="signin-d">{$tr('Installed into')} {mhTarget}{$tr('. It now appears in')} <b>{$tr('Apps')}</b>{$tr(' — launch it there and sign in inside the app, the same as on Windows.')}</div>
+              <div class="signin-d">{$tr('Installed into')} {mhInstall.prefix}{$tr('. It now appears in')} <b>{$tr('Apps')}</b>{$tr(' — launch it there and sign in inside the app, the same as on Windows.')}</div>
               {#if mhInstall.note}<div class="signin-d warn">{mhInstall.note}</div>{/if}
               <button class="primary" onclick={() => { view = "apps"; }}>{$tr('Go to Apps')}</button>
               <button class="ghost" onclick={resetInstall}>{$tr('Install another')}</button>
@@ -1561,10 +1588,7 @@
             <div class="signin-card">
               <div class="signin-h">{$tr('Choose an app to install')}</div>
               <div class="signin-d">{$tr('Genuine Adobe files download straight from Adobe — no sign-in needed to install. You sign in inside the app, the same as on Windows.')}</div>
-              <div class="mh-target">
-                <label>{$tr('Install into')}</label>
-                <input bind:value={mhTarget} spellcheck="false" />
-              </div>
+              {@render installInto()}
               <div class="mh-applist">
                 {#each mhCatalog as a}
                   <button class="mh-app" onclick={() => pickInstall(a)}>
@@ -1622,10 +1646,7 @@
                       : $tr("That folder is an offline package, not a Windows install — go back and pick “Install from an offline package”.")}
                   </div>
                 {:else}
-                  <div class="mh-target">
-                    <label>{$tr('Install into')}</label>
-                    <input bind:value={mhTarget} spellcheck="false" />
-                  </div>
+                  {@render installInto()}
                   <div class="mh-applist">
                     {#each mhScan.apps as a}
                       {#if a.present}
@@ -2099,6 +2120,7 @@
     transition: width 0.3s ease; }
   .mh-target { display: flex; flex-direction: column; gap: 5px; width: 100%; text-align: left; }
   .mh-target label { font-size: 11px; color: rgba(255,255,255,0.5); }
+  .mh-target select { width: 100%; box-sizing: border-box; }
   .mh-target input { width: 100%; box-sizing: border-box; padding: 7px 10px; border-radius: 8px;
     border: 1px solid rgba(255,255,255,0.1); background: rgba(0,0,0,0.25); color: #cfcfd4; font-size: 12px; }
   /* windows / offline — source picker row + apps-not-in-source rows */

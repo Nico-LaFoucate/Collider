@@ -215,6 +215,7 @@ export default {
   "Install another": "再装一个",
   "Install from an offline package": "从离线安装包安装",
   "Install into": "安装到",
+  "New prefix…": "新前缀…",
   "Install →": "安装 →",
   "Installed into": "已安装到",
   "Installing {name}…": "正在安装 {name}…",
