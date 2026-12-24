@@ -354,6 +354,7 @@ export default {
   "Installing": "正在安装",
   "Not yet tested by Neutron. There may be issues we are currently unaware of.": "尚未经过 Neutron 测试。可能存在我们目前尚未发现的问题。",
   "Putting the backup back": "正在恢复备份",
+  "Removing the previous version": "正在移除上一个版本",
   "Setting up": "正在设置",
   "Speech-to-text languages (about 14.5 GB)": "语音转文字语言包（约 14.5 GB）",
   "Starting": "正在启动",

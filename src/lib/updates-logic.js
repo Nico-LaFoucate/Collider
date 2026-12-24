@@ -107,7 +107,7 @@ export function nameIn(pstate, id) {
 const STAGE_KEYS = {
   starting: "Starting", preflight: "Checking", download: "Downloading", snapshot: "Backing up",
   apply: "Installing", provision: "Setting up", verify: "Checking the result", waiting: "Waiting for apps to close",
-  rollback: "Putting the backup back",
+  rollback: "Putting the backup back", remove: "Removing the previous version",
 };
 export const stageLabel = (s, t = defaultTranslate) => (s ? (STAGE_KEYS[s] ? t(STAGE_KEYS[s]) : s) : null);
 

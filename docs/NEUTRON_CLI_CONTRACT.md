@@ -144,8 +144,10 @@ release (checked against `SHA256SUMS`) and runs its `setup`.
 
 ### `neutron uninstall --yes [--delete-prefixes] [--json]` (added 2026-10-05)
 Removes what setup installed, Collider's settings, the KWin script, and the KWin window rule an
-earlier version could install. Prefixes only with `--delete-prefixes` (Collider asks separately;
-default keep).
+earlier version could install. Prefixes only with `--delete-prefixes`, which erases them; the default
+keeps them. Without `--yes` the answer is the plan (`prefixes` names every prefix Neutron knows) and
+nothing is removed. Collider never passes `--delete-prefixes`: it lists those prefixes, asks
+separately, and moves them to the trash with `neutron prefix remove` first.
 
 ### `neutron theme apply --prefix <path> [--colors <file>|-] [--json]`
 Writes the theme into the prefix (`HKCU\Control Panel\Colors`). With `--colors`, the palette
