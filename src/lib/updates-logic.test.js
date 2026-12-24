@@ -309,6 +309,27 @@ test("dialog actions: what runs on confirm", () => {
                "a verified yearly version needs no --allow-unverified");
 });
 
+test("dialog actions: another installed year the dialog did not name is never part of the run", () => {
+  const y2026 = premiere(), ae = aftereffects();
+  const y2025 = { ...premiere(), installed: { version: "25.6.0.5", year: 2025, managed_by: "hdpim" },
+                  update: { ...premiere().update, to: "25.6.4.2", label: "25.6.4" } };
+  const req = { kind: "update", row: y2026, related: [ae] };
+  const also = { "also:aftereffects": true };
+  // `mudhut update premiere aftereffects` updates 2025 as well: one run per app, each with its build.
+  assert.deepEqual(dialogAction(req, also, [y2025, y2026, ae]).runs,
+                   [{ app: "premiere", to: "26.5.2.3" }, { app: "aftereffects", to: "26.5.0.9" }]);
+  assert.equal(dialogAction(req, also, [y2026, ae]).runs, undefined, "one year of each app: one run, as before");
+  // Update all: 2025 is held back (blocked), so it is listed as not included and must not run.
+  assert.deepEqual(dialogAction({ kind: "all", rows: [y2026, ae] }, {}, [y2025, y2026, ae]).runs?.map((r) => r.to),
+                   ["26.5.2.3", "26.5.0.9"]);
+  assert.equal(dialogAction({ kind: "all", rows: [y2025, y2026, ae] }, {}, [y2025, y2026, ae]).runs, undefined,
+               "every installed year was confirmed");
+  // Finishing 2026's update names 2026's build, also when Mud Hut no longer lists an update for it.
+  assert.equal(dialogAction({ kind: "finish", row: y2026 }, {}, [y2025, y2026]).to, "26.5.2.3");
+  assert.equal(dialogAction({ kind: "finish", row: { ...y2026, update: null } }, {}, [y2025, y2026]).to, "26.3.0.12");
+  assert.equal(dialogAction({ kind: "finish", row: y2026 }, {}, [y2026, ae]).to, null);
+});
+
 test("outcomes from Mud Hut's update events", () => {
   assert.equal(outcomeFromAppResult({ event: "app_result", app: "premiere", ok: true, from: "a", to: "b" }).state, "updated");
   assert.equal(outcomeFromAppResult({ event: "app_result", app: "premiere", ok: false, state: "rolled_back" }).state, "rolled_back");

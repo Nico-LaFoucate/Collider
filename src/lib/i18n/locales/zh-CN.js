@@ -71,6 +71,7 @@ export default {
   "Windows installers": "Windows 安装程序",
   "Wine configuration": "Wine 配置",
   "{apps} are updating in “{prefix}”. If you close Collider, the update keeps going, and Collider shows it again when you open it.": "{apps} 正在“{prefix}”里更新。关闭 Collider 后更新仍会继续，下次打开时会再次显示进度。",
+  "{apps} are updating in “{prefix}”, one after another. If you close Collider, the one in progress keeps going, and the others are not updated.": "{apps} 正在“{prefix}”里依次更新。关闭 Collider 后，正在更新的应用会继续完成，其余应用不会更新。",
   "{app} is installing in “{prefix}”. If you close Collider now, the install can stop partway, and you would need to start it again.": "{app} 正在“{prefix}”里安装。现在关闭 Collider 会让安装中途停止，将需要重新开始。",
   "{app} is installing. If you close Collider now, the install can stop partway, and you would need to start it again.": "{app} 正在安装。现在关闭 Collider 会让安装中途停止，将需要重新开始。",
   "{app} is updating in “{prefix}”. If you close Collider, the update keeps going, and Collider shows it again when you open it.": "{app} 正在“{prefix}”里更新。关闭 Collider 后更新仍会继续，下次打开时会再次显示进度。",

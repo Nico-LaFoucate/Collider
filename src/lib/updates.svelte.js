@@ -230,33 +230,51 @@ function clearOutcomes(prefix, id, major = null) {
  * prefix is re-read (installed versions changed) and the page reloads its apps.
  *   apps            ids the user confirmed (never "all")
  *   to              the exact build the user saw (one app)
+ *   runs            [{ app, to }] when each app needs its own `--to` (another year of one is installed
+ *                   and was not confirmed): one Mud Hut run after another, shown as one job
  *   allowUnverified the user chose a build Neutron has not verified
  *   noSnapshot      the Preferences backup setting is off
  *   labels          { id: target label } for the success pills
  */
-export async function runUpdate({ prefix, apps, to = null, allowUnverified = false, noSnapshot = false, labels = {} }) {
+export async function runUpdate({ prefix, apps, to = null, runs = null, allowUnverified = false, noSnapshot = false, labels = {} }) {
   if (upd.jobs[prefix] || !apps?.length) return null;
-  const major = majorOf(to);   // `--to` updates only the install of that build's year
-  for (const id of apps) {
-    clearOutcomes(prefix, id, major);
-    shown[ukey(prefix, id)] = labels[id] ?? null;
+  const todo = runs ? runs.map((x) => ({ apps: [x.app], to: x.to })) : [{ apps, to }];
+  for (const x of todo) {
+    for (const id of x.apps) {
+      clearOutcomes(prefix, id, majorOf(x.to));   // `--to` updates only the install of that build's year
+      shown[ukey(prefix, id)] = labels[id] ?? null;
+    }
   }
   upd.jobs[prefix] = { kind: "update", apps: [...apps], app: apps[0], stage: "starting", pct: 0, msg: "", label: null, locked: null };
   let r = null;
   try {
-    r = await updateAdobeApps({ prefix, apps, to, allowUnverified, noSnapshot, onEvent: (ev) => track(prefix, ev) });
+    for (const [i, x] of todo.entries()) {
+      upd.jobs[prefix].later = todo.length - 1 - i;   // Mud Hut runs only this Collider starts (the close question says so)
+      r = await runOne(prefix, { ...x, allowUnverified, noSnapshot });
+    }
+  } finally {
+    delete upd.jobs[prefix];
+  }
+  await check([prefix], { offline: true, partial: true });
+  hooks.prefixChanged(prefix);
+  return r;
+}
+
+// One `mudhut update` of a job: its events, then its answer, into the store.
+async function runOne(prefix, { apps, to, allowUnverified, noSnapshot }) {
+  const major = majorOf(to);
+  Object.assign(upd.jobs[prefix], { app: apps[0], stage: "starting", pct: 0, msg: "", bytes: null });
+  try {
+    const r = await updateAdobeApps({ prefix, apps, to, allowUnverified, noSnapshot, onEvent: (ev) => track(prefix, ev) });
+    if (r) settle(prefix, apps, r, major);
+    return r;
   } catch (e) {
     // Mud Hut could not run, or stopped without a word: nothing it reported, so say only that.
     for (const id of apps) {
       if (!reported(prefix, id, major)) record(prefix, id, { state: "failed", message: String(e) }, major);
     }
-  } finally {
-    delete upd.jobs[prefix];
+    return null;
   }
-  if (r) settle(prefix, apps, r, major);
-  await check([prefix], { offline: true, partial: true });
-  hooks.prefixChanged(prefix);
-  return r;
 }
 
 // Apps the run did not report on one by one take their outcome from the terminal object: the

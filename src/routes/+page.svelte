@@ -65,7 +65,10 @@
                    { app: j.label, prefix: pname }));
       } else {
         const names = joinNames(j.apps.map((id) => upd.prefixes[p]?.apps?.find((a) => a.id === id)?.name ?? id));
-        jobs.push(j.apps.length === 1
+        if (j.later) {
+          jobs.push(t("{apps} are updating in “{prefix}”, one after another. If you close Collider, the one in progress keeps going, and the others are not updated.",
+                     { apps: names, prefix: pname }));
+        } else jobs.push(j.apps.length === 1
           ? t("{app} is updating in “{prefix}”. If you close Collider, the update keeps going, and Collider shows it again when you open it.",
               { app: names, prefix: pname })
           : t("{apps} are updating in “{prefix}”. If you close Collider, the update keeps going, and Collider shows it again when you open it.",
@@ -569,7 +572,7 @@
     }
     const rows = req.kind === "all" ? req.rows
       : [req.row, ...(req.related ?? []).filter((r) => a.apps.includes(r.id))];
-    runUpdate({ prefix: req.prefix, apps: a.apps, to: a.to, allowUnverified: a.allowUnverified,
+    runUpdate({ prefix: req.prefix, apps: a.apps, to: a.to, runs: a.runs, allowUnverified: a.allowUnverified,
                 noSnapshot: settings.adobe_update_snapshot === false,
                 labels: targetLabels(rows, req.kind === "unverified" ? req.target : null) });
   }
