@@ -30,10 +30,13 @@ test("a runtime that was not installed is never 'Up to date', and the reason and
 });
 
 test("a Neutron from a distribution package that is behind names the package manager's command", () => {
-  const note = "1.0.0-beta.70 is out; update the AUR package with: paru -Syu neutron";
+  const note = "1.0.0-beta.70 is out; update the aur package (neutron-collider-bin) with: paru -Syu neutron-collider-bin";
   const s = updateSummary({ ok: true, steps: steps({ status: "package", note }) });
   assert.deepEqual(s, [{ text: note, warn: true }]);
-  assert.equal(updateSummary({ ok: true, steps: steps({ status: "package", note: null }) })[0].warn, false);
+  // One that is not behind has a note too: nothing to do, so it is "Up to date".
+  const managed = "managed by the aur package (neutron-collider-bin); update it with: paru -Syu neutron-collider-bin";
+  assert.deepEqual(updateSummary({ ok: true, steps: steps({ status: "package", note: managed }) }),
+                   [{ text: "Up to date. Prefixes were moved to the newest runtime.", warn: false }]);
 });
 
 test("prefixes that were not moved are still named, beside a kept runtime too", () => {
