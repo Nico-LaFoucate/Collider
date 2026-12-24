@@ -15,7 +15,7 @@
 
 import { checkAdobeUpdates, updateAdobeApps, installApp } from "$lib/api.js";
 import { ukey, ykey, majorOf, outcomeMajor, outcomeFor as pickOutcome, pickRow, outcomeFromAppResult, outcomeFromTerminal,
-         outcomeFromInstall, targetLabel } from "$lib/updates-logic.js";
+         outcomeFromInstall, targetLabel, activeUpdate, waitSentence } from "$lib/updates-logic.js";
 
 export const upd = $state({
   supported: true,     // false: Mud Hut cannot check (unsupported says why)
@@ -307,6 +307,24 @@ export async function runYearlyInstall({ prefix, app, name = app, version, label
   await check([prefix], { offline: true, partial: true });
   hooks.prefixChanged(prefix);
   return r;
+}
+
+/**
+ * An install started from the Mud Hut page (any method). It holds the prefix like an update does, so
+ * it is a job on that prefix too: Provision, Remove, Launch and other updates there wait for it, and
+ * Collider asks before it closes. The page shows its progress (`onEvent`) and how it ended: resolves
+ * with Mud Hut's result, rejects with the reason.
+ */
+export async function runWizardInstall({ prefix, app, name, onEvent, ...choices }) {
+  if (upd.jobs[prefix]) throw waitSentence(activeUpdate(upd.jobs[prefix]), upd.prefixes[prefix]);
+  upd.jobs[prefix] = { kind: "install", apps: [app], app, stage: "starting", pct: 0, msg: "", label: name, locked: null };
+  try {
+    return await installApp({ app, prefix, ...choices, onEvent: (ev) => { track(prefix, ev); onEvent?.(ev); } });
+  } finally {
+    delete upd.jobs[prefix];
+    // Mud Hut's own "in progress" may have been read during the install: read it again.
+    check([prefix], { offline: true, partial: true });
+  }
 }
 
 /** The labels to show on success, from the rows the user confirmed. */

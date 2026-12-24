@@ -44,7 +44,19 @@ impl std::error::Error for NeutronError {}
 /// 'encodings'". We remove these so the child uses the SYSTEM Python and
 /// libraries — exactly as it would if the user ran `neutron` in their shell.
 fn clean_command() -> Command {
-    clean_command_for("neutron")
+    clean_command_for(&neutron_bin())
+}
+
+/// The CLI this boundary runs: `neutron` on PATH (main.rs puts ~/.local/bin on it).
+#[cfg(not(test))]
+fn neutron_bin() -> String {
+    "neutron".to_string()
+}
+
+/// Under test: the fake this thread set (`tests::FakeNeutron`), and never a real CLI.
+#[cfg(test)]
+fn neutron_bin() -> String {
+    tests::fake_neutron_bin()
 }
 
 fn clean_command_for(bin: &str) -> Command {
@@ -186,6 +198,41 @@ pub fn launch_app(
 /// that powers Collider's per-app widget grid. Pure detection — launches nothing.
 pub fn apps(prefix: &str) -> anyhow::Result<Value> {
     run_json(&["apps", "--prefix", prefix])
+}
+
+/// The pid of `app_id` (an app, or a `program-<id>`) in `prefix` as the engine sees it NOW, or None
+/// when it is not open. An error means the engine did not say: a failed run, an id it does not list,
+/// or a helper named in the app's place. Callers must not read that as "closed".
+pub fn running_pid(app_id: &str, prefix: &str) -> anyhow::Result<Option<u32>> {
+    let v = apps(prefix)?;
+    let entry = ["apps", "programs"].iter()
+        .filter_map(|k| v.get(k).and_then(|l| l.as_array()))
+        .flatten()
+        .find(|a| a.get("id").and_then(|i| i.as_str()) == Some(app_id))
+        .ok_or_else(|| anyhow!("`neutron apps` does not list {app_id}"))?;
+    match entry.get("running").and_then(|r| r.as_bool()) {
+        Some(true) => {
+            let pid = pid_from(entry)?;
+            let exe = entry.get("exe").and_then(|e| e.as_str()).unwrap_or("");
+            if !app_id.starts_with("program-") && is_other_program(pid, exe) {
+                return Err(anyhow!("`neutron apps` names a helper (pid {pid}) for {app_id}"));
+            }
+            Ok(Some(pid))
+        }
+        Some(false) => Ok(None),
+        None => Err(anyhow!("`neutron apps` does not say whether {app_id} is open")),
+    }
+}
+
+/// Is `pid` a Windows program other than `exe`? CLIs up to 1.0.0-beta.59 also take a process for the
+/// app that is only given the app's path, such as its crash reporter, which can outlive the app: its
+/// card would then say Running with nothing to launch. Wine puts the program's own path first in the
+/// command line. False when that says nothing (Wine's loader is still starting it).
+fn is_other_program(pid: u32, exe: &str) -> bool {
+    let base = |p: &str| p.rsplit(['/', '\\']).next().unwrap_or("").to_lowercase();
+    let Ok(cmdline) = std::fs::read(format!("/proc/{pid}/cmdline")) else { return false };
+    let own = base(&String::from_utf8_lossy(cmdline.split(|&b| b == 0).next().unwrap_or_default()));
+    own.ends_with(".exe") && !exe.is_empty() && own != base(exe)
 }
 
 /// Resolve a prefix's paths. Pass None to let the ENGINE resolve its own default
@@ -365,10 +412,10 @@ pub fn programs_prefix_target() -> anyhow::Result<Value> {
     run_json(&["prefix", "create", "--dry-run"]).map_err(|e| needs_prefix_commands(e, "create"))
 }
 
-/// `neutron prefix create`: a new, empty prefix for other Windows programs, provisioned like an Adobe prefix and
+/// `neutron prefix create PATH`: a new, empty prefix for other Windows programs, provisioned like an Adobe prefix and
 /// recorded in `prefix list`. Streams provision's progress events; the result carries the new prefix's path.
-pub fn create_prefix_stream(on_event: impl FnMut(Value)) -> anyhow::Result<Value> {
-    run_stream(&["prefix", "create"], on_event).map_err(|e| needs_prefix_commands(e, "create"))
+pub fn create_prefix_stream(path: &str, on_event: impl FnMut(Value)) -> anyhow::Result<Value> {
+    run_stream(&["prefix", "create", path], on_event).map_err(|e| needs_prefix_commands(e, "create"))
 }
 
 /// `neutron prefix winecfg|regedit <prefix>`: Wine's configuration or registry editor, started by the CLI the way it
@@ -541,7 +588,7 @@ pub fn caption_icons(prefix: &str, dir: Option<(&str, &str)>) -> anyhow::Result<
 /// Run `neutron --json --progress <args>` and stream its NDJSON events to `on_event`. Returns the
 /// terminal `result` object.
 fn run_stream(args: &[&str], on_event: impl FnMut(Value)) -> anyhow::Result<Value> {
-    run_stream_with("neutron", args, on_event)
+    run_stream_with(&neutron_bin(), args, on_event)
 }
 
 fn run_stream_with(bin: &str, args: &[&str], mut on_event: impl FnMut(Value)) -> anyhow::Result<Value> {
@@ -655,9 +702,46 @@ fn pid_from(v: &Value) -> anyhow::Result<u32> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::mudhut::tests::write_executable;
+    use std::cell::RefCell;
+    use std::path::PathBuf;
+
+    thread_local! { static FAKE: RefCell<Option<String>> = const { RefCell::new(None) }; }
+
+    pub(crate) fn fake_neutron_bin() -> String {
+        FAKE.with(|f| f.borrow().clone()).unwrap_or_else(|| "/nonexistent/neutron".to_string())
+    }
+
+    /// A fake `neutron` for the current test thread: a /bin/sh script in its own folder (`$dir` in
+    /// the script). Each run's arguments go to `<dir>/calls`, one run per line. Dropping it removes it.
+    pub(crate) struct FakeNeutron {
+        pub dir: PathBuf,
+    }
+    impl FakeNeutron {
+        pub(crate) fn new(script: &str) -> Self {
+            static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!("collider-neutron-cli-{}-{n}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let bin = dir.join("neutron");
+            write_executable(&bin, &format!(
+                "#!/bin/sh\ndir='{}'\necho \"$*\" >> \"$dir/calls\"\n{script}\n", dir.display()));
+            FAKE.with(|f| *f.borrow_mut() = Some(bin.to_string_lossy().into_owned()));
+            Self { dir }
+        }
+        pub(crate) fn calls(&self) -> Vec<String> {
+            std::fs::read_to_string(self.dir.join("calls")).unwrap_or_default()
+                .lines().map(str::to_string).collect()
+        }
+    }
+    impl Drop for FakeNeutron {
+        fn drop(&mut self) {
+            FAKE.with(|f| *f.borrow_mut() = None);
+            std::fs::remove_dir_all(&self.dir).ok();
+        }
+    }
 
     #[test]
     fn prefix_tool_runs_only_winecfg_or_regedit() {

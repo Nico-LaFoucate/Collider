@@ -3,8 +3,8 @@
   // One app widget — a per-app instance of the original Premiere card. Same
   // markup/interactions; self-contained launch state; tinted to the app's brand
   // color via --acrgb. Wired to the generic per-app command surface.
-  import { launchApp, isAppAlive, cleanExitApp, forceQuitApp, adoptApp } from "$lib/api.js";
-  import { onDestroy } from "svelte";
+  import { launchApp, isAppAlive, cleanExitApp, forceQuitApp, adoptApp, currentStepApp } from "$lib/api.js";
+  import { onDestroy, onMount } from "svelte";
   import { upd, outcomeFor } from "$lib/updates.svelte.js";
   import { cardView, pickRow } from "$lib/updates-logic.js";
 
@@ -34,6 +34,7 @@
   let error = $state(null);
   let menuOpen = $state(false);
   let pollTimer = null;
+  let gone = false;    // this card is no longer on screen
 
   const running = $derived(step.step === "Running");
   const failed = $derived(step.step === "Failed");
@@ -67,6 +68,17 @@
     : running ? $tr("Running") : failed ? $tr("Retry") : $tr("Launch"));
   const buttonClass = $derived(running ? "running" : failed ? "failed" : "");
 
+  // This card is rebuilt every time All apps opens; the backend's session for the app stays. Ask it
+  // first, or an app launched from here shows "Launch" again after a visit to another tab.
+  let asked = $state(false);
+  onMount(async () => {
+    try {
+      const s = await currentStepApp(app.id, prefix);
+      if (s?.step === "Running" && !busy && step.step === "Idle") { step = s; startPolling(); }
+    } catch (_) { /* no session: the app list below decides */ }
+    asked = true;
+  });
+
   // An app can already be running when this card mounts — launched from the application menu, or
   // left over from a previous Collider run. Adopt it so the card shows Running and force-quit
   // works, instead of offering "Launch" and starting a second copy.
@@ -76,7 +88,7 @@
   // acted on and never touch it twice; the backend refuses a dead pid as well.
   let handledPid = $state(null);
   $effect(() => {
-    if (app?.running && app?.pid && app.pid !== handledPid && step.step !== "Running") {
+    if (asked && app?.running && app?.pid && app.pid !== handledPid && step.step !== "Running") {
       const pid = app.pid;
       handledPid = pid;
       adoptApp(app.id, prefix, pid)
@@ -95,15 +107,18 @@
     finally { busy = false; action = null; }
   }
 
-  // While Running, poll liveness; on exit, auto clean-exit (stop daemon, reset).
+  // While Running, poll liveness; on exit, auto clean-exit (stop daemon, reset). It answers Running
+  // when the app is still open in another process (a second copy or a launcher ended): keep watching.
   function startPolling() {
     stopPolling();
+    if (gone) return;   // the answer came after the user left the tab
     pollTimer = setInterval(async () => {
       try {
         if (!(await isAppAlive(app.id, prefix))) {
           stopPolling(); action = "quit";
           try { step = await cleanExitApp(app.id, prefix); } finally { action = null; }
-          onexit?.();
+          if (step.step === "Running") startPolling();
+          else onexit?.();
         }
       } catch (e) { stopPolling(); error = String(e); }
     }, 1500);
@@ -123,7 +138,7 @@
   // Clicking while Running toggles the force-quit menu (Running is a status).
   function onButtonClick() { if (running) menuOpen = !menuOpen; else onLaunch(); }
 
-  onDestroy(stopPolling);
+  onDestroy(() => { gone = true; stopPolling(); });
 </script>
 
 <article class="card" style="--acrgb: {acrgb}; --ac: {app.accent};">

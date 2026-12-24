@@ -1,0 +1,200 @@
+// Tests for the page's own state (routes/+page.svelte): prefix switching, running jobs, the close
+// guard. Run: node --test src/lib/
+import { test, after, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { deferred, loadComponent, settle } from "./fixtures/component-script.js";
+
+const { fake, mount, store } = await loadComponent("../routes/+page.svelte", { cache: "page" });
+const { upd, stopUpdateChecks } = await store("updates.svelte.js");
+const A = "/home/u/Neutron-Prefixes/Adobe";
+const B = "/home/u/Neutron-Prefixes/Adobe 2026";
+const photoshop = (extra = {}) => ({ id: "photoshop", name: "Photoshop", accent: "#31a8ff", installed: true, running: false, pid: null, ...extra });
+const named = (name) => fake.calls.filter((c) => c[0] === name);
+
+let page = null;
+/** The page after startup, working in prefix A. */
+async function start(expose, on = {}) {
+  let selected = A;
+  fake.on = {
+    getSettings: () => ({ language: "en" }), versions: () => ({ cli: "1", neutron_wine: "1" }),
+    workingPrefix: () => ({ prefix: selected, valid: true, default_new: A }),
+    listPrefixes: () => ({ prefixes: [A, B].map((path) => ({ path, name: path.split("/").pop(), valid: true, selected: path === selected, apps: [] })) }),
+    discoverPrefixes: () => ({ found: [] }), selectPrefix: (p) => { selected = p; }, fontsCheck: () => ({ status: "good" }),
+    prefixInfo: (p) => ({ valid: true, wineprefix: p }), doctor: () => ({ checks: [] }),
+    listApps: () => ({ apps: [photoshop()], programs: [] }),
+    checkAdobeUpdates: (prefixes) => ({ prefixes: prefixes.map((prefix) => ({ prefix, ok: true, apps: [] })) }),
+    ...on,
+  };
+  page = await mount({}, expose);
+  await settle(); await settle();
+  return page;
+}
+
+const leave = () => { page?.unmount(); page = null; stopUpdateChecks(); };
+after(leave);
+beforeEach(() => {
+  leave();
+  fake.calls.length = 0;
+  upd.prefixes = {}; upd.jobs = {}; upd.outcomes = {};
+});
+
+test("opening All apps re-reads which apps are open", async () => {
+  const { c } = await start(["view", "apps", "openApps", "openPrefixes", "error"]);
+  assert.equal(c.apps[0].running, false);
+  c.openPrefixes();
+  fake.on.listApps = () => ({ apps: [photoshop({ running: true, pid: 7 })], programs: [] });   // started from the app menu
+  c.openApps(); await settle();
+  assert.equal(c.view, "apps");
+  assert.equal(c.apps[0].pid, 7);
+  // A read that fails keeps what is there.
+  fake.on.listApps = () => { throw new Error("no"); };
+  c.openApps(); await settle();
+  assert.equal(c.apps.length, 1);
+  assert.equal(c.error, null);
+});
+
+test("opening All apps does not put an older answer over a newer refresh", async () => {
+  const { c } = await start(["apps", "openApps", "refresh"]);
+  const slow = deferred();
+  fake.on.listApps = () => slow.promise;
+  c.openApps(); await settle();
+  fake.on.listApps = () => ({ apps: [photoshop({ running: true, pid: 7 })], programs: [] });
+  await c.refresh();
+  slow.resolve({ apps: [], programs: [] }); await settle();
+  assert.equal(c.apps[0]?.pid, 7);
+});
+
+test("switching prefix takes the old prefix's cards off the screen at once", async () => {
+  const { c } = await start(["prefix", "apps", "programs", "info", "health", "dotnet48", "useprefix", "refreshing", "error"], {
+    listApps: () => ({ apps: [photoshop({ running: true, pid: 7 })], programs: [{ id: "program-x", name: "X" }], dotnet48: true }),
+  });
+  assert.equal(c.apps.length, 1);
+  const list = deferred();
+  fake.on.listApps = () => list.promise;
+  const done = c.useprefix(B);
+  await settle();
+  assert.equal(c.prefix, B);
+  assert.deepEqual([c.apps.length, c.programs.length, c.dotnet48], [0, 0, false], "nothing of the old prefix under the new one");
+  list.reject(new Error("no answer"));
+  await done;
+  assert.deepEqual([c.apps.length, c.refreshing], [0, false]);
+  assert.match(c.error, /no answer/);
+});
+
+test("a slow answer about the old prefix is dropped after a switch", async () => {
+  const slow = deferred();
+  const { c } = await start(["prefix", "apps", "info", "health", "refresh", "useprefix", "refreshing"]);
+  fake.on.listApps = (p) => (p === A ? slow.promise : { apps: [photoshop({ pid: 2, running: true })], programs: [] });
+  const old = c.refresh();
+  await settle();
+  await c.useprefix(B);
+  slow.resolve({ apps: [photoshop({ pid: 1, running: true })], programs: [] });
+  await old;
+  assert.equal(c.apps[0].pid, 2);
+  assert.equal(c.info.wineprefix, B);
+  assert.equal(c.refreshing, false);
+});
+
+test("an old prefix's failed answer says nothing about the new one", async () => {
+  const slow = deferred();
+  const { c } = await start(["apps", "info", "refresh", "useprefix", "error"]);
+  fake.on.prefixInfo = (p) => (p === A ? slow.promise : { valid: true, wineprefix: p });
+  const old = c.refresh();
+  await settle();
+  await c.useprefix(B);
+  slow.reject(new Error("old prefix"));
+  await old;
+  assert.equal(c.error, null);
+  assert.equal(c.info.wineprefix, B);
+});
+
+const MH = ["view", "mhMethod", "mhInstall", "mhTarget", "openMudHut", "backToMethods", "openUpdates", "startInstall",
+            "resetInstall", "openApps", "busyJobs", "prefixActive", "lockFor"];
+
+test("a Mud Hut install stays in view, guarded and locked until it ends, and its failure is shown", async () => {
+  const install = deferred();
+  const { c, close } = await start(MH, { installApp: () => install.promise });
+  c.openMudHut(); c.mhMethod = "offline"; c.mhTarget = `${B}/`;
+  const done = c.startInstall({ id: "premiere", name: "Premiere Pro" });
+  await settle();
+  // The prefix is in use, by the path the Prefixes tab knows it by.
+  assert.ok(c.prefixActive(B), "Provision, Remove and the rest wait");
+  assert.equal(c.prefixActive(A), null);
+  assert.match(c.lockFor(B), /Wait for the Premiere Pro install to finish/);
+  for (const go of [c.openApps, c.openMudHut, c.backToMethods, c.openUpdates, c.resetInstall, c.openMudHut]) {
+    go(); await settle();
+    assert.equal(c.mhInstall.phase, "installing");
+    assert.deepEqual(c.busyJobs().map((j) => /Premiere Pro is installing in “Adobe 2026”/.test(j)), [true]);
+  }
+  assert.equal(c.mhMethod, "offline", "Mud Hut opens on the running install");
+  assert.equal(close(), true, "closing asks first");
+  c.openApps();
+  install.reject(new Error("disk full"));
+  await done; await settle();
+  assert.equal(c.prefixActive(B), null);
+  assert.deepEqual(c.busyJobs(), []);
+  c.openUpdates(); c.backToMethods();                 // not the place where the failure is shown
+  c.openMudHut();
+  assert.equal(c.mhInstall.phase, "error");
+  assert.match(c.mhInstall.error, /disk full/);
+  c.backToMethods();                                  // seen, and left
+  assert.equal(c.mhInstall.phase, "pick");
+});
+
+test("an install is reported for the prefix and app it was started with", async () => {
+  const install = deferred();
+  const { c } = await start(MH, { installApp: () => install.promise });
+  c.openMudHut(); c.mhMethod = "download"; c.mhTarget = B;
+  const done = c.startInstall({ id: "premiere", name: "Premiere Pro" });
+  await settle();
+  c.mhTarget = "/home/u/other";
+  await c.startInstall({ id: "photoshop", name: "Photoshop" });       // one at a time
+  assert.equal(named("installApp").length, 1);
+  install.resolve({ ok: true });
+  await done; await settle();
+  assert.deepEqual([c.mhInstall.phase, c.mhInstall.name, c.mhInstall.prefix], ["done", "Premiere Pro", B]);
+  assert.deepEqual(named("addPrefix").map((x) => x[1]), [B]);
+});
+
+test("an install waits for the update running in its prefix", async () => {
+  const update = deferred();
+  const { c } = await start(MH, { updateAdobeApps: () => update.promise, installApp: () => ({ ok: true }) });
+  const { runUpdate } = await store("updates.svelte.js");
+  const running = runUpdate({ prefix: B, apps: ["photoshop"] });
+  c.openMudHut(); c.mhMethod = "download"; c.mhTarget = B;
+  await c.startInstall({ id: "premiere", name: "Premiere Pro" });
+  assert.equal(named("installApp").length, 0);
+  assert.equal(c.mhInstall.phase, "error");
+  assert.match(c.mhInstall.error, /Wait for the .* update to finish/);
+  update.resolve({ event: "result", ok: true, apps: [] });
+  await running;
+  assert.equal(upd.jobs[B], undefined);
+});
+
+test("closing Collider asks first while plugins are being installed", async () => {
+  const job = deferred();
+  const { c, close } = await start(["busyJobs", "closeGuard"], { pluginsInstall: () => job.promise });
+  const { runPluginInstall } = await store("plugin-job.svelte.js");
+  const done = runPluginInstall(B, ["/d/setup.exe"], null);
+  assert.equal(c.busyJobs().length, 1);
+  assert.match(c.busyJobs()[0], /“Adobe 2026”/);
+  assert.equal(close(), true);
+  job.resolve({ installed: [] });
+  await done;
+  assert.deepEqual(c.busyJobs(), []);
+  assert.equal(close(), false);
+});
+
+test("closing Collider asks first while a prefix for other programs is being set up", async () => {
+  const job = deferred();
+  const { c, close } = await start(["busyJobs", "setUpProgramsPrefix", "prefix"], { createProgramsPrefix: () => job.promise });
+  const done = c.setUpProgramsPrefix();
+  await settle();
+  assert.equal(c.busyJobs().length, 1);
+  assert.match(c.busyJobs()[0], /prefix for other programs is being set up/);
+  assert.equal(close(), true);
+  job.resolve({ prefix: B });
+  await done;
+  assert.deepEqual(c.busyJobs(), []);
+  assert.equal(c.prefix, B);
+});

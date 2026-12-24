@@ -14,7 +14,8 @@
   import PluginsPanel from "$lib/PluginsPanel.svelte";
   import SupportPanel from "$lib/SupportPanel.svelte";
   import { upd, startUpdateChecks, stopUpdateChecks, setUpdateHooks, check, checkNow,
-           runUpdate, runYearlyInstall, targetLabels, anyJob, outcomeFor } from "$lib/updates.svelte.js";
+           runUpdate, runYearlyInstall, runWizardInstall, targetLabels, anyJob, outcomeFor, ukey } from "$lib/updates.svelte.js";
+  import { plug } from "$lib/plugin-job.svelte.js";
   import { updateAllPlan, hasVerifiedUpdate, prefixSummary, readyCount, activeUpdate, waitSentence,
            cardView, joinNames, installedLabel, targetLabel, upToSize, downloadDetail, prefixError,
            SPEECH_APPS, SPEECH_LABEL, SPEECH_HELP, rowKey } from "$lib/updates-logic.js";
@@ -72,10 +73,6 @@
               { apps: names, prefix: pname }));
       }
     }
-    if (mhInstall.phase === "installing") {
-      jobs.push(t("{app} is installing. If you close Collider now, the install can stop partway, and you would need to start it again.",
-                  { app: mhInstall.name }));
-    }
     if (nrun.phase === "running") {
       jobs.push(nrun.kind === "update"
         ? t("Neutron is updating. If you close Collider now, the update stops partway.")
@@ -85,8 +82,16 @@
       jobs.push(t("{program} is installing a program. Close Collider after its installer finishes.",
                   { program: progInstall.name }));
     }
+    if (plug.running) {
+      const at = plug.running.prefix;
+      jobs.push(t("Plugins are being installed in “{prefix}”. Close Collider after that finishes.",
+                  { prefix: prefixes.find((p) => p.path === at)?.name ?? at }));
+    }
     if (dotnetJob.running) {
       jobs.push(t("Microsoft .NET Framework 4.8 is being added to this prefix. If you close Collider now, it stops partway."));
+    }
+    if (progPrefix.running) {
+      jobs.push(t("A prefix for other programs is being set up. If you close Collider now, it stops partway, and you would need to set it up again."));
     }
     if (provisioning) {
       const name = prefixes.find((p) => p.path === provisioning)?.name ?? provisioning;
@@ -152,6 +157,9 @@
   let dotnetJob = $state({ running: false, msg: null, err: null });
   let dotnetNeeded = $derived(dotnet48 ? [] : programs.filter((p) => p.needs_dotnet === "4.8").map((p) => p.name));
   let refreshing = $state(false); // header Refresh button state
+  // The app list has been read (or that failed): an empty one means nothing is installed.
+  const listRead = $derived(!refreshing && !!(info || error));
+  let refreshRun = 0;             // the newest refresh; an older one's answers are dropped
 
   // --- view switching + Preferences (settings) ---
   let view = $state("apps");                    // "apps" | "plugins" | "prefixes" | "mudhut" | "preferences" | "support"
@@ -167,8 +175,9 @@
   // "Loading catalog…" on screen for good.
   let mhCatalogLoad = $state({ phase: "loading", error: null });
   let mhTarget = $state("");  // install target prefix (editable); seeded from $HOME at startup
-  // phase: pick | installing | done | error
-  let mhInstall = $state({ phase: "pick", app: null, name: null, stage: "", pct: 0, msg: "", error: null });
+  // phase: pick | installing | done | error. One install at a time; `prefix`, `name` and `method` are
+  // the ones it was started with. It is also a job on its prefix (upd.jobs).
+  let mhInstall = $state({ phase: "pick", app: null, name: null, method: null, prefix: null, stage: "", pct: 0, msg: "", error: null });
 
   // --- windows / offline source picker ---
   // The source dir the user points Mud Hut at: a Windows install root (drive_c /
@@ -184,10 +193,20 @@
     mhScan.phase === "done" && mhScan.kind !== null &&
     (mhMethod === "windows" || mhMethod === "offline") && mhScan.kind !== mhMethod);
 
-  function openMudHut() { view = "mudhut"; mhMethod = null; mhConfirm = null; mhPlanning = null; resetInstall(); resetSource(); }
-  function backToMethods() { mhMethod = null; mhConfirm = null; mhPlanning = null; resetInstall(); resetSource(); }
+  // Mud Hut opens on the running install, or on how the last one ended until the user leaves that
+  // card; otherwise on the menu.
+  function openMudHut() {
+    view = "mudhut"; mhConfirm = null; mhPlanning = null; resetSource();
+    mhMethod = mhInstall.phase === "pick" ? null : mhInstall.method;
+  }
+  function backToMethods() {
+    if (mhMethod !== "updates") resetInstall();   // the Updates view does not show how it ended
+    mhMethod = null; mhConfirm = null; mhPlanning = null; resetSource();
+  }
+  // The user is done with this install's card. A running install is never forgotten.
   function resetInstall() {
-    mhInstall = { phase: "pick", app: null, name: null, stage: "", pct: 0, msg: "", error: null };
+    if (mhInstall.phase === "installing") return;
+    mhInstall = { phase: "pick", app: null, name: null, method: null, prefix: null, stage: "", pct: 0, msg: "", error: null };
   }
   function resetSource() {
     mhSource = "";
@@ -278,14 +297,18 @@
   }
 
   async function startInstall(app, { speechPacks = false, allowUnverified = false } = {}) {
+    if (mhInstall.phase === "installing") return;
     mhConfirm = null;
     const method = mhMethod;
+    // A registered prefix goes by the path it is registered with: its job is found by that.
+    const bare = (p) => p.replace(/\/+$/, "");
+    const target = prefixes.find((p) => bare(p.path) === bare(mhTarget))?.path ?? mhTarget;
     // download resolves from Adobe; windows/offline install from the scanned source.
     const source = method === "download" ? null : mhSource.trim();
-    mhInstall = { phase: "installing", app: app.id, name: app.name, stage: "starting", pct: 0, msg: "", error: null };
+    mhInstall = { phase: "installing", app: app.id, name: app.name, method, prefix: target, stage: "starting", pct: 0, msg: "", error: null };
     try {
-      const r = await installApp({
-        app: app.id, method, prefix: mhTarget, source, speechPacks, allowUnverified,
+      const r = await runWizardInstall({
+        app: app.id, name: app.name, method, prefix: target, source, speechPacks, allowUnverified,
         onEvent: (ev) => {
           if (ev.event === "progress") {
             if (ev.stage) mhInstall.stage = ev.stage;
@@ -308,7 +331,7 @@
                     note: r?.exit ? (r.message ?? r.reason ?? null) : null };
       // Point the Apps view at the freshly-installed prefix AND persist it — an install into a
       // non-default location used to be forgotten on restart, leaving the library empty.
-      await adoptPrefix(mhTarget);
+      await adoptPrefix(target);
     } catch (e) {
       mhInstall = { ...mhInstall, phase: "error", error: String(e) };
     }
@@ -591,7 +614,7 @@
     const row = act.id ? upd.prefixes[p]?.apps?.find((a) => a.id === act.id) : null;
     openUpdate(p, act.kind, row);
   }
-  function openUpdates() { view = "mudhut"; mhMethod = "updates"; mhConfirm = null; resetInstall(); resetSource(); }
+  function openUpdates() { view = "mudhut"; mhMethod = "updates"; mhConfirm = null; resetSource(); }
 
   // "Last checked Oct 16, 2:02 PM".
   function when(iso) {
@@ -730,8 +753,7 @@
       });
       progPrefix = { running: false, pct: 0, msg: "", err: null };
       if (r?.prefix) {
-        prefix = r.prefix;
-        prefixValid = true;
+        setPrefix(r.prefix, true);
         await loadPrefixes();
         await refresh();
       }
@@ -756,7 +778,7 @@
                     { path });
       await loadPrefixes();
       const wp = await workingPrefix();
-      prefix = wp.prefix; prefixValid = wp.valid;
+      setPrefix(wp.prefix, wp.valid);
       if (prefixValid) await refresh(); else { info = null; health = null; loadProgramsTarget(); }
       return r;
     } catch (e) { prefixMsg = String(e); }
@@ -771,12 +793,25 @@
     if (dir) await adoptPrefix(dir);
   }
 
+  // Every change of the working prefix goes through here. What was read from the old one leaves the
+  // screen at once: a card of the old prefix's app under the new prefix's path would take up, and
+  // could force quit, the app open in the old prefix.
+  function setPrefix(path, valid) {
+    if (path !== prefix) {
+      refreshRun++;   // an answer still on its way is about the old prefix
+      refreshing = false;
+      apps = []; programs = []; dotnet48 = false;
+      info = null; health = null;
+    }
+    prefix = path;
+    prefixValid = valid;
+  }
+
   // Switch the whole app over to `path`.
   async function useprefix(path) {
     try {
       await selectPrefix(path);
-      prefix = path;
-      prefixValid = true;
+      setPrefix(path, true);
       await loadPrefixes();
       await refresh();
     } catch (e) { prefixMsg = String(e); }
@@ -788,7 +823,7 @@
       await removePrefix(path);
       await loadPrefixes();
       const wp = await workingPrefix();
-      prefix = wp.prefix; prefixValid = wp.valid;
+      setPrefix(wp.prefix, wp.valid);
       if (prefixValid) await refresh(); else loadProgramsTarget();
     } catch (e) { prefixMsg = String(e); }
   }
@@ -898,30 +933,54 @@
     }
   }
 
+  function showApps(cat) {
+    apps = (cat?.apps ?? []).filter((a) => a.installed);
+    programs = cat?.programs ?? [];
+    dotnet48 = cat?.dotnet48 ?? false;
+  }
+
+  // All apps: re-read what is installed and open (an app may have been started from the app menu
+  // since the last refresh). Quiet: a read that fails keeps the cards that are there.
+  async function openApps() {
+    view = "apps";
+    if (!prefix || !prefixValid || refreshing) return;
+    const run = refreshRun;
+    try {
+      const cat = await listApps(prefix);
+      if (run === refreshRun) showApps(cat);   // a refresh or another prefix since then has the newer answer
+    } catch (_) {}
+  }
+
   async function refresh() {
+    const p = prefix, run = ++refreshRun;
+    const current = () => run === refreshRun;
     error = null;
     refreshing = true;
     try {
-      info = await prefixInfo(prefix);
+      const i = await prefixInfo(p);
+      if (!current()) return;
+      info = i;
       // Health is ADVISORY — never let it block the library. A build tester's Apps view rendered
       // completely empty because doctor threw here and listApps below never ran (2026-08-08).
       // Whatever is wrong with a prefix, the user should still see and be able to launch the apps
       // that are installed in it.
-      try { health = await doctor(prefix); } catch (e) { health = null; }
-      const cat = await listApps(prefix);          // the app catalog + install status
-      apps = (cat?.apps ?? []).filter((a) => a.installed);
-      programs = cat?.programs ?? [];
-      dotnet48 = cat?.dotnet48 ?? false;
+      const h = await doctor(p).catch(() => null);
+      if (!current()) return;
+      health = h;
+      const cat = await listApps(p);          // the app catalog + install status
+      if (!current()) return;
+      showApps(cat);
       // Re-read what Mud Hut says about this prefix too (locally, Adobe is not contacted): which
       // apps are open decides whether Update is offered, and an app closed outside Collider
       // would otherwise keep "Close … first" until the next scheduled check.
-      check([prefix], { offline: true, partial: true, skipIfBusy: true });
+      check([p], { offline: true, partial: true, skipIfBusy: true });
     } catch (e) {
+      if (!current()) return;
       error = String(e);
       info = null;
       health = null;
     } finally {
-      refreshing = false;
+      if (current()) refreshing = false;
     }
   }
 
@@ -968,7 +1027,7 @@
     <nav>
       <div class="nav-section">{$tr('Library')}</div>
       <div class="nav-item" class:active={view === "apps"} role="button" tabindex="0"
-           onclick={() => (view = "apps")}>{$tr('All apps')}</div>
+           onclick={openApps}>{$tr('All apps')}</div>
       <div class="nav-item" class:active={view === "plugins"} role="button" tabindex="0"
            onclick={() => (view = "plugins")}>{$tr('Plugins')}</div>
       <div class="nav-section">{$tr('Tools')}</div>
@@ -1129,11 +1188,11 @@
     {:else}
     <section class="grid">
       <!-- One widget per installed app, tinted to its brand color. -->
-      {#each apps as app (app.id)}
+      {#each apps as app (ukey(prefix, app.id))}
         <AppCard {app} {prefix} {info} {neutronBusy}
                  onupdate={(action, row) => openUpdate(prefix, action, row)} onexit={onAppExit} />
       {/each}
-      {#if apps.length === 0}
+      {#if apps.length === 0 && listRead}
         <div class="empty-apps">{$tr('No apps detected in this prefix — hit ↻ Refresh.')}</div>
       {/if}
     </section>
@@ -1174,11 +1233,11 @@
       {/if}
       {#if programs.length}
         <div class="grid">
-          {#each programs as app (app.id)}
+          {#each programs as app (ukey(prefix, app.id))}
             <AppCard {app} {prefix} {info} {neutronBusy} onexit={onAppExit} />
           {/each}
         </div>
-      {:else if !progInstall.running}
+      {:else if !progInstall.running && listRead}
         <div class="programs-empty">{$tr('No other programs in this prefix yet.')}</div>
       {/if}
     </section>
@@ -1500,8 +1559,8 @@
               <div class="install-msg" class:install-wait={mhInstall.stage === "waiting"}>{mhInstall.msg}</div>
               {#if mhInstall.detail}<div class="install-msg">{mhInstall.detail}</div>{/if}
               <div class="signin-d">
-                {#if mhMethod === "download"}{$tr('Downloading + installing genuine {name} from Adobe.', { name: mhInstall.name })}
-                {:else if mhMethod === "windows"}{$tr('Copying {name} from your Windows install and provisioning the prefix.', { name: mhInstall.name })}
+                {#if mhInstall.method === "download"}{$tr('Downloading + installing genuine {name} from Adobe.', { name: mhInstall.name })}
+                {:else if mhInstall.method === "windows"}{$tr('Copying {name} from your Windows install and provisioning the prefix.', { name: mhInstall.name })}
                 {:else}{$tr('Installing {name} from the offline package.', { name: mhInstall.name })}{/if}
                 {$tr('This takes a while — safe to leave running.')}
               </div>
@@ -1509,9 +1568,9 @@
           {:else if mhInstall.phase === "done"}
             <div class="signin-card">
               <div class="signin-h">✓ {$tr("{name} installed", { name: mhInstall.name })}</div>
-              <div class="signin-d">{$tr('Installed into')} {mhTarget}{$tr('. It now appears in')} <b>{$tr('Apps')}</b>{$tr(' — launch it there and sign in inside the app, the same as on Windows.')}</div>
+              <div class="signin-d">{$tr('Installed into')} {mhInstall.prefix}{$tr('. It now appears in')} <b>{$tr('Apps')}</b>{$tr(' — launch it there and sign in inside the app, the same as on Windows.')}</div>
               {#if mhInstall.note}<div class="signin-d warn">{mhInstall.note}</div>{/if}
-              <button class="primary" onclick={() => { view = "apps"; }}>{$tr('Go to Apps')}</button>
+              <button class="primary" onclick={() => { resetInstall(); openApps(); }}>{$tr('Go to Apps')}</button>
               <button class="ghost" onclick={resetInstall}>{$tr('Install another')}</button>
             </div>
           {:else if mhInstall.phase === "error"}

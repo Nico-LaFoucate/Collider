@@ -197,19 +197,26 @@ pub async fn provision_prefix(
     on_event: tauri::ipc::Channel<Value>,
 ) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        crate::neutron::provision_stream(&path, |ev| {
+        let v = crate::neutron::provision_stream(&path, |ev| {
             let _ = on_event.send(ev);
         })
-        .map_err(estr)
+        .map_err(estr)?;
+        crate::core::prefixes::provisioned(&path);
+        Ok(v)
     })
     .await
     .map_err(estr)?
 }
 
-/// First run: where `neutron prefix create` would put a new prefix for other programs.
+/// First run: where `neutron prefix create` would put a new prefix for other programs, or the one
+/// whose setup stopped partway (create_programs_prefix finishes it).
 #[tauri::command]
 pub async fn programs_prefix_target() -> Result<Value, String> {
-    off_main(|| crate::neutron::programs_prefix_target().map_err(estr)).await
+    off_main(|| match crate::core::prefixes::unfinished() {
+        Some(p) => Ok(serde_json::json!({ "ok": true, "prefix": p })),
+        None => crate::neutron::programs_prefix_target().map_err(estr),
+    })
+    .await
 }
 
 /// First run: make a new, empty prefix for other Windows programs (`neutron prefix create`), streaming the same
@@ -217,7 +224,7 @@ pub async fn programs_prefix_target() -> Result<Value, String> {
 #[tauri::command]
 pub async fn create_programs_prefix(on_event: tauri::ipc::Channel<Value>) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let v = crate::neutron::create_prefix_stream(|ev| {
+        let v = crate::core::prefixes::create_programs(|ev| {
             let _ = on_event.send(ev);
         })
         .map_err(estr)?;
