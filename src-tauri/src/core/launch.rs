@@ -15,7 +15,9 @@
 // Failed even though the app came up fine. The step is gone.
 
 use serde::Serialize;
+use std::time::{Duration, Instant};
 use crate::core::prefix::PrefixInfo;
+use crate::neutron::OpenCopy;
 
 /// Where the launch loop is. The UI renders this directly as status.
 /// (Variant/field names are still Premiere-flavored from the MVP; the frontend
@@ -39,6 +41,11 @@ pub struct LaunchSession {
     pub app_id: String,
     pub pid: Option<u32>,
     prefix: String,
+    /// What `pid` runs, and since when.
+    exe: String,
+    since: Option<Instant>,
+    /// A helper that a program left running when it closed: not the program, whoever names it.
+    leftover: Option<u32>,
 }
 
 /// One variable out of a live process's real environment (`/proc/<pid>/environ`).
@@ -70,7 +77,8 @@ fn runs_in(pid: u32, prefix: &str) -> bool {
 
 impl LaunchSession {
     pub fn new() -> Self {
-        Self { step: LaunchStep::Idle, app_id: String::new(), pid: None, prefix: String::new() }
+        Self { step: LaunchStep::Idle, app_id: String::new(), pid: None, prefix: String::new(),
+               exe: String::new(), since: None, leftover: None }
     }
 
     /// Run the launch loop for `app_id`. Each failure records WHICH step failed and
@@ -128,10 +136,17 @@ impl LaunchSession {
         let pid = result.pid;
         let display = result.display;
         let neutron_wine = result.neutron_wine;
-        self.pid = Some(pid);
+        self.leftover = None;
+        self.watch(pid);
 
         self.step = LaunchStep::Running { premiere_pid: pid, display, neutron_wine };
         &self.step
+    }
+
+    fn watch(&mut self, pid: u32) {
+        self.pid = Some(pid);
+        self.exe = proc_exe(pid);
+        self.since = proc_age(pid).and_then(|age| Instant::now().checked_sub(age));
     }
 
     /// Is the supervised process still alive? kill(pid, 0) — sends no signal, just
@@ -153,6 +168,10 @@ impl LaunchSession {
         if !pid_alive(pid) {
             return &self.step;
         }
+        // The list names a program's leftover helper as the program for as long as the helper runs.
+        if self.leftover == Some(pid) {
+            return &self.step;
+        }
         // ⛔ AND A PID OF ANOTHER PREFIX. The list it comes from can be the one of the prefix the
         // user just switched away from; Force quit on this card would then kill the other
         // prefix's app, with its unsaved work.
@@ -161,7 +180,7 @@ impl LaunchSession {
         }
         self.app_id = app_id.to_string();
         self.prefix = prefix.to_string();
-        self.pid = Some(pid);
+        self.watch(pid);
         // ⛔ ASK THE PROCESS, do not assume. The first cut filled these in with a placeholder
         // ("adopted", neutron_wine: true) — and the card renders
         // `display === "wayland" ? "Wayland" : "X11"`, so a placeholder displayed as a confident
@@ -186,14 +205,15 @@ impl LaunchSession {
     }
 
     /// Is `app_id` open in `prefix`, by this session's own pid or by the engine's answer? If so
-    /// this session watches it. When the engine cannot say, the answer is no.
+    /// this session watches it. When the engine cannot say, the answer is no; also when only something
+    /// from a program's folder runs, which can be a helper: the program is started then.
     fn watch_open_copy(&mut self, app_id: &str, prefix: &str) -> bool {
         let watching = matches!(self.step, LaunchStep::Running { .. });
         if watching && self.app_id == app_id && self.prefix == prefix && self.is_alive() {
             return true;
         }
-        match crate::neutron::running_pid(app_id, prefix) {
-            Ok(Some(pid)) => {
+        match crate::neutron::running_copy(app_id, prefix) {
+            Ok(Some(OpenCopy { pid, own_exe: true })) => {
                 self.adopt(app_id, prefix, pid);
                 self.pid == Some(pid)
             }
@@ -216,7 +236,8 @@ impl LaunchSession {
     /// teardown closes EVERY process of the app, and kills it when it does not close in time, save
     /// question or not. So the engine is asked first, for a few seconds: a copy that is open is
     /// watched from here on. The teardown runs only once the engine says the app is closed, and
-    /// never when it cannot say.
+    /// never when it cannot say. An app opened again after that answer is left alone by the engine
+    /// (`--if-exited`), and watched.
     ///
     /// It never runs for a program: the engine takes a program to be everything run from its
     /// folder, and another program the user has open can share that folder.
@@ -230,8 +251,12 @@ impl LaunchSession {
             if check > 0 {
                 std::thread::sleep(EXIT_CHECK_WAIT);
             }
-            match crate::neutron::running_pid(&app_id, &prefix) {
-                Ok(Some(pid)) => {
+            match crate::neutron::running_copy(&app_id, &prefix) {
+                Ok(Some(open)) if !self.is_the_program(open) => {
+                    self.leftover = Some(open.pid);
+                    closed = true;
+                }
+                Ok(Some(OpenCopy { pid, .. })) => {
                     self.adopt(&app_id, &prefix, pid);
                     if self.pid == Some(pid) {
                         return &self.step;
@@ -245,24 +270,42 @@ impl LaunchSession {
                 }
             }
         }
-        if closed && !app_id.starts_with("program-") {
-            return self.teardown(false);
+        if closed && !app_id.starts_with("program-") && !prefix.is_empty() {
+            if let Err(e) = crate::neutron::teardown_app(&app_id, &prefix, false) {
+                eprintln!("[collider] teardown of {app_id} failed: {e}");
+                if let Ok(Some(OpenCopy { pid, .. })) = crate::neutron::running_copy(&app_id, &prefix) {
+                    self.adopt(&app_id, &prefix, pid);
+                    if self.pid == Some(pid) {
+                        return &self.step;
+                    }
+                }
+            }
         }
         self.pid = None;
         self.step = LaunchStep::Idle;
         &self.step
     }
 
-    /// `force` skips the engine's graceful WM_CLOSE wait (up to 25 s). Only a Force quit sets it:
-    /// the process group has already been signalled, so there is nothing left to close politely.
-    fn teardown(&mut self, force: bool) -> &LaunchStep {
+    /// The watched process has ended: is `open` the program still, or a helper it left? A process of
+    /// the program's own exe is the program. One that only runs from its folder is the program when
+    /// the watched process ran the same exe (it restarted), or was a launcher: that starts the program
+    /// and ends within moments, while a program the user has closed was open for longer.
+    fn is_the_program(&self, open: OpenCopy) -> bool {
+        open.own_exe
+            || (!self.exe.is_empty() && proc_exe(open.pid) == self.exe)
+            || self.since.is_none_or(|t| t.elapsed() < LAUNCHER_LIFE)
+    }
+
+    /// Force quit: the process group has already been signalled, so the engine's graceful WM_CLOSE
+    /// wait (up to 25 s) is skipped; there is nothing left to close politely.
+    fn teardown(&mut self) -> &LaunchStep {
         // Ask the ENGINE to tear this app down, app-scoped. A bare kill_group(pid) — which is all
         // this used to do — leaves Adobe's per-app helpers behind, and those orphans accumulate
         // across launches and wedge the NEXT app (Lightroom deadlocks on ntdll's loader_section
         // behind them). The engine kills only what belongs to THIS app, so the other apps sharing
         // the prefix keep running, and it sweeps the shared daemons itself when the last one exits.
         if !self.prefix.is_empty() {
-            if let Err(e) = crate::neutron::teardown_app(&self.app_id, &self.prefix, force) {
+            if let Err(e) = crate::neutron::teardown_app(&self.app_id, &self.prefix, true) {
                 eprintln!("[collider] teardown of {} failed: {e}", self.app_id);
             }
         }
@@ -283,7 +326,7 @@ impl LaunchSession {
         if let Some(pid) = self.pid {
             let _ = kill_group(pid);
         }
-        self.teardown(true)
+        self.teardown()
     }
 
     fn fail(&mut self, at: &str, reason: &str) -> &LaunchStep {
@@ -294,7 +337,24 @@ impl LaunchSession {
 
 /// How often, and how far apart, clean_exit asks the engine before it takes an app as closed.
 const EXIT_CHECKS: u32 = 3;
-const EXIT_CHECK_WAIT: std::time::Duration = std::time::Duration::from_millis(if cfg!(test) { 10 } else { 1000 });
+const EXIT_CHECK_WAIT: Duration = Duration::from_millis(if cfg!(test) { 10 } else { 1000 });
+/// A program's Start-menu launcher ends sooner than this (Filmora's, CapCut's: seconds).
+const LAUNCHER_LIFE: Duration = Duration::from_secs(60);
+
+/// The program `pid` runs, by the Windows path Wine puts first in its command line; "" when gone.
+fn proc_exe(pid: u32) -> String {
+    let line = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    String::from_utf8_lossy(line.split(|&b| b == 0).next().unwrap_or_default()).replace('\\', "/").to_lowercase()
+}
+
+/// How long `pid` has been running.
+fn proc_age(pid: u32) -> Option<Duration> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let started: f64 = stat.rsplit(')').next()?.split_whitespace().nth(19)?.parse().ok()?;
+    let up: f64 = std::fs::read_to_string("/proc/uptime").ok()?.split_whitespace().next()?.parse().ok()?;
+    let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as f64;
+    Duration::try_from_secs_f64((up - started / ticks).max(0.0)).ok()
+}
 
 /// kill(pid, 0): no signal sent, just checks whether the process exists.
 fn pid_alive(pid: u32) -> bool {
@@ -394,7 +454,7 @@ mod tests {
         let mut s = ended("photoshop", "/p/a");
         assert_eq!(*s.clean_exit(), LaunchStep::Idle);
         let calls = cli.calls();
-        assert_eq!(calls.last().unwrap(), "--json teardown --app photoshop --prefix /p/a");
+        assert_eq!(calls.last().unwrap(), "--json teardown --app photoshop --prefix /p/a --if-exited");
         assert_eq!(s.pid, None);
     }
 
@@ -455,6 +515,66 @@ mod tests {
         s.adopt("program-play", "/p/a", open.pid());
         s.force_quit();
         assert!(cli.calls().last().unwrap().contains("teardown --app program-play --prefix /p/a --force"));
+    }
+
+    #[test]
+    fn an_app_opened_again_while_it_is_cleaned_up_is_watched() {
+        // Closed, says the engine three times; then its teardown finds the app open again and refuses.
+        let open = App::open("/p/a");
+        let cli = FakeNeutron::new(&format!(
+            "case \"$2\" in apps) if [ -e \"$dir/again\" ]; then echo '{}'; else echo '{}'; fi;; \
+             *) : > \"$dir/again\"; echo '{{\"ok\":false,\"reason\":\"Photoshop.exe is open\"}}'; exit 3;; esac",
+            apps_json("photoshop", Some(open.pid())), apps_json("photoshop", None)));
+        let mut s = ended("photoshop", "/p/a");
+        assert!(matches!(s.clean_exit(), LaunchStep::Running { premiere_pid, .. } if *premiere_pid == open.pid()));
+        assert!(cli.calls().iter().any(|c| c.ends_with("--if-exited")), "{:?}", cli.calls());
+        assert!(pid_alive(open.pid()));
+    }
+
+    #[test]
+    fn a_cli_without_if_exited_still_cleans_up() {
+        let cli = FakeNeutron::new(&format!(
+            "case \"$*\" in *apps*) echo '{}';; *--if-exited) echo 'neutron: error: unrecognized arguments: --if-exited' >&2; \
+             exit 2;; *) echo '{{\"ok\":true}}';; esac", apps_json("photoshop", None)));
+        assert_eq!(*ended("photoshop", "/p/a").clean_exit(), LaunchStep::Idle);
+        assert_eq!(cli.calls().last().unwrap(), "--json teardown --app photoshop --prefix /p/a");
+    }
+
+    #[test]
+    fn a_helper_a_program_leaves_behind_is_not_the_program() {
+        let helper = App::open("/p/a");
+        let cli = FakeNeutron::new(&format!(
+            "case \"$2\" in apps) echo '{}';; *) echo '{{\"reason\":\"no\"}}'; exit 2;; esac",
+            serde_json::json!({ "ok": true, "programs":
+                [{ "id": "program-x", "running": true, "pid": helper.pid(), "own_exe": false }] })));
+        // The program was open for an hour, then the user closed it.
+        let mut s = ended("program-x", "/p/a");
+        s.exe = "c:/x/x.exe".into();
+        s.since = Instant::now().checked_sub(Duration::from_secs(3600));
+        assert_eq!(*s.clean_exit(), LaunchStep::Idle);
+        assert!(!torn_down(&cli), "{:?}", cli.calls());
+        // The list keeps naming the helper: the card stays on Launch, and Launch starts the program
+        // (`prefix info` refuses here, so nothing is started).
+        assert_eq!(*s.adopt("program-x", "/p/a", helper.pid()), LaunchStep::Idle);
+        assert!(matches!(s.launch("program-x", "/p/a", None), LaunchStep::Failed { at, .. } if at == "resolving"));
+        // A launcher ends moments after it started the program: that is watched from here on.
+        let mut s = ended("program-x", "/p/a");
+        s.exe = "c:/x/launcher.exe".into();
+        assert!(matches!(s.clean_exit(), LaunchStep::Running { .. }));
+        assert_eq!(s.pid, Some(helper.pid()));
+        // So is a program that restarted itself, however long it was open.
+        let mut s = ended("program-x", "/p/a");
+        s.exe = proc_exe(helper.pid());
+        s.since = Instant::now().checked_sub(Duration::from_secs(3600));
+        assert!(matches!(s.clean_exit(), LaunchStep::Running { .. }));
+    }
+
+    #[test]
+    fn the_age_of_a_process() {
+        let app = App::open("/p/a");
+        assert!(proc_age(app.pid()).unwrap() < Duration::from_secs(30));
+        assert!(proc_age(1).unwrap() > proc_age(app.pid()).unwrap());
+        assert_eq!(proc_exe(app.pid()), "sleep");
     }
 
     #[test]

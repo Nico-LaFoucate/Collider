@@ -23,6 +23,10 @@ evolve. (Historical: the first version's commands wrapped the existing launcher 
 >   error, not a JSON object. Collider called it until 2026-08-06 and reported every export-app
 >   launch as Failed as a result. Do not reintroduce it. The line above once marked it
 >   "finalized — safe to integrate against"; that was **wrong**.
+> - **`teardown --app <id> --if-exited`** — what Collider runs after an app has closed by itself: ends
+>   only what the app left running, and nothing (exit 3) when it is open again or being opened.
+> - **`apps`: a program's `own_exe`** — `false` when `pid` only runs from the program's folder: the
+>   program its launcher entry started, or a helper it left behind. `null` when nothing runs.
 > - **New: `teardown --app <id> --prefix <p>`** — closes ONE app, leaving the prefix's other apps
 >   running, and sweeps Adobe's shared daemons when the last app exits. Use this on app exit; a
 >   bare `kill(pid)` leaks Adobe helpers that wedge the next launch.

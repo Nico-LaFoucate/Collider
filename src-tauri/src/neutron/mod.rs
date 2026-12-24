@@ -200,10 +200,19 @@ pub fn apps(prefix: &str) -> anyhow::Result<Value> {
     run_json(&["apps", "--prefix", prefix])
 }
 
-/// The pid of `app_id` (an app, or a `program-<id>`) in `prefix` as the engine sees it NOW, or None
+/// A copy of an app or program that is open, as `neutron apps` names it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OpenCopy {
+    pub pid: u32,
+    /// False when the process only runs from a program's folder: the program that a launcher entry
+    /// started, or a helper the program left behind. True from a CLI that does not say.
+    pub own_exe: bool,
+}
+
+/// The open copy of `app_id` (an app, or a `program-<id>`) in `prefix` as the engine sees it NOW, or None
 /// when it is not open. An error means the engine did not say: a failed run, an id it does not list,
 /// or a helper named in the app's place. Callers must not read that as "closed".
-pub fn running_pid(app_id: &str, prefix: &str) -> anyhow::Result<Option<u32>> {
+pub fn running_copy(app_id: &str, prefix: &str) -> anyhow::Result<Option<OpenCopy>> {
     let v = apps(prefix)?;
     let entry = ["apps", "programs"].iter()
         .filter_map(|k| v.get(k).and_then(|l| l.as_array()))
@@ -217,7 +226,8 @@ pub fn running_pid(app_id: &str, prefix: &str) -> anyhow::Result<Option<u32>> {
             if !app_id.starts_with("program-") && is_other_program(pid, exe) {
                 return Err(anyhow!("`neutron apps` names a helper (pid {pid}) for {app_id}"));
             }
-            Ok(Some(pid))
+            let own_exe = entry.get("own_exe").and_then(|o| o.as_bool()).unwrap_or(true);
+            Ok(Some(OpenCopy { pid, own_exe }))
         }
         Some(false) => Ok(None),
         None => Err(anyhow!("`neutron apps` does not say whether {app_id} is open")),
@@ -718,9 +728,19 @@ pub fn teardown_app(app_id: &str, prefix: &str, force: bool) -> anyhow::Result<V
     // The trade is the engine's own: --force means the app loses unsaved preferences. That is
     // precisely what the user asked for by choosing Force quit, and it is NOT applied to the
     // clean-exit path, which still gives the app its full grace period to save.
-    let mut args = vec!["teardown", "--app", app_id, "--prefix", prefix];
-    if force { args.push("--force"); }
-    run_json(&args)
+    //
+    // Without `force` the app has closed by itself: --if-exited clears away only what it left, and
+    // nothing when the user has opened it again in the meantime (the engine then refuses). A CLI that
+    // does not know the option is asked the way it always was.
+    let args = ["teardown", "--app", app_id, "--prefix", prefix];
+    let with = |option: &'static str| [&args[..], &[option][..]].concat();
+    if force {
+        return run_json(&with("--force"));
+    }
+    match run_json(&with("--if-exited")) {
+        Err(e) if e.to_string().contains("unrecognized arguments: --if-exited") => run_json(&args),
+        r => r,
+    }
 }
 
 fn pid_from(v: &Value) -> anyhow::Result<u32> {
