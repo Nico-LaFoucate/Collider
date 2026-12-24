@@ -197,10 +197,12 @@ pub async fn provision_prefix(
     on_event: tauri::ipc::Channel<Value>,
 ) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        crate::neutron::provision_stream(&path, |ev| {
+        let v = crate::neutron::provision_stream(&path, |ev| {
             let _ = on_event.send(ev);
         })
-        .map_err(estr)
+        .map_err(estr)?;
+        crate::core::prefixes::provisioned(&path);
+        Ok(v)
     })
     .await
     .map_err(estr)?

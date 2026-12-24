@@ -174,13 +174,16 @@ pub fn import_from_cli() -> Vec<String> {
 /// partway (`unfinished`, or no registry: Wine never got to the end). The CLI records a prefix when
 /// it starts on it, so its list alone does not say that a prefix is finished.
 fn importable(list: &serde_json::Value, unfinished: Option<&str>) -> Vec<String> {
-    let same = |p: &str| unfinished.is_some_and(|u| {
-        p == u || matches!((std::fs::canonicalize(p), std::fs::canonicalize(u)), (Ok(a), Ok(b)) if a == b)
-    });
     cli_prefix_paths(list)
         .into_iter()
-        .filter(|p| is_prefix(Path::new(p)) && Path::new(p).join("system.reg").is_file() && !same(p))
+        .filter(|p| is_prefix(Path::new(p)) && Path::new(p).join("system.reg").is_file()
+                    && !unfinished.is_some_and(|u| same_folder(p, u)))
         .collect()
+}
+
+/// The same path, or the same folder by another path (a symlinked home).
+fn same_folder(a: &str, b: &str) -> bool {
+    a == b || matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
 }
 
 /// The note of a prefix Collider is setting up: its path, written before the work starts and removed
@@ -198,6 +201,19 @@ fn unfinished_in(note: &Path) -> Option<String> {
 /// The prefix for other programs whose setup stopped partway, while it is still there.
 pub fn unfinished() -> Option<String> {
     unfinished_in(&unfinished_note()?)
+}
+
+/// `path` was provisioned to the end: when it is the noted one, it is finished now.
+pub fn provisioned(path: &str) {
+    if let Some(note) = unfinished_note() {
+        provisioned_in(&note, path);
+    }
+}
+
+fn provisioned_in(note: &Path, path: &str) {
+    if unfinished_in(note).is_some_and(|u| same_folder(&u, path)) {
+        let _ = std::fs::remove_file(note);
+    }
 }
 
 /// First run: a new, empty prefix for other Windows programs, or the rest of the setup of one that
@@ -357,6 +373,19 @@ esac"#)
         assert!(cli.calls().last().unwrap().ends_with(&format!("prefix provision {made}")), "{:?}", cli.calls());
         assert_eq!(unfinished_in(&note), None);
         assert_eq!(importable(&list, None), [made, other]);
+    }
+
+    #[test]
+    fn provisioning_the_unfinished_prefix_finishes_it() {
+        // The user opened it with "Choose existing" and clicked Provision on the Prefixes tab.
+        let cli = fake_create();
+        let note = cli.dir.join("cfg/unfinished-prefix");
+        assert!(create_programs_with(&note, |_| {}).is_err());
+        provisioned_in(&note, &cli.dir.join("Adobe").to_string_lossy());
+        assert!(unfinished_in(&note).is_some(), "another prefix");
+        std::os::unix::fs::symlink(&cli.dir, cli.dir.join("link")).unwrap();
+        provisioned_in(&note, &cli.dir.join("link/Programs").to_string_lossy());
+        assert_eq!(unfinished_in(&note), None);
     }
 
     #[test]
