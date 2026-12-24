@@ -35,7 +35,37 @@ fn session_key(prefix: &str, app_id: &str) -> SessionKey {
 #[derive(Default)]
 pub struct AppState {
     /// Arc so a launch can be moved onto a worker thread. See launch_app().
-    pub sessions: Arc<Mutex<HashMap<SessionKey, LaunchSession>>>,
+    pub sessions: Arc<Sessions>,
+}
+
+/// The launch sessions, each behind its own lock. One lock over all of them made every card wait,
+/// also in other prefixes, while one app was being cleaned up after: Force quit of a hung app did
+/// nothing for as long as that took.
+#[derive(Default)]
+pub struct Sessions {
+    by_key: Mutex<HashMap<SessionKey, Arc<Mutex<LaunchSession>>>>,
+    /// One per prefix, held by what starts apps in it or ends its Wine session: a launch still waits
+    /// until the cleanup after the last app is done. Taken before the session's own lock.
+    turns: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+}
+
+impl Sessions {
+    fn with<T>(&self, key: SessionKey, f: impl FnOnce(&mut LaunchSession) -> T) -> Result<T, String> {
+        let session = {
+            let mut map = self.by_key.lock().map_err(|_| "session lock poisoned".to_string())?;
+            map.entry(key).or_insert_with(|| Arc::new(Mutex::new(LaunchSession::new()))).clone()
+        };
+        let mut s = session.lock().map_err(|_| "session lock poisoned".to_string())?;
+        Ok(f(&mut s))
+    }
+
+    /// `with`, one at a time per prefix.
+    fn in_turn<T>(&self, key: SessionKey, f: impl FnOnce(&mut LaunchSession) -> T) -> Result<T, String> {
+        let turn = self.turns.lock().map_err(|_| "session lock poisoned".to_string())?
+            .entry(key.0.trim_end_matches('/').to_string()).or_default().clone();
+        let _turn = turn.lock().unwrap_or_else(|e| e.into_inner());
+        self.with(key, f)
+    }
 }
 
 /// Run a launch OFF the main thread.
@@ -50,7 +80,7 @@ pub struct AppState {
 /// An `async` command is polled on Tauri's runtime instead, and the blocking work goes to
 /// `spawn_blocking`, so the main thread stays free to paint and accept input.
 ///
-/// The session lock is still held for the duration of one launch — that is deliberate and
+/// The session's lock is held for the duration of one launch — that is deliberate and
 /// correct, since two concurrent launches of the SAME app must not interleave. It no longer costs
 /// anything visible, because the lock is now held on a worker rather than on the main thread.
 /// Run any blocking work OFF the main thread.
@@ -76,7 +106,7 @@ where
 /// Run a closure against the (created-on-demand) session for `(prefix, app_id)`, off the main
 /// thread.
 async fn with_session_off_main<T, F>(
-    sessions: Arc<Mutex<HashMap<SessionKey, LaunchSession>>>,
+    sessions: Arc<Sessions>,
     prefix: &str,
     app_id: &str,
     f: F,
@@ -86,24 +116,18 @@ where
     T: Send + 'static,
 {
     let key = session_key(prefix, app_id);
-    off_main(move || {
-        let mut map = sessions.lock().map_err(|_| "session lock poisoned".to_string())?;
-        let s = map.entry(key).or_insert_with(LaunchSession::new);
-        Ok(f(s))
-    })
-    .await
+    off_main(move || sessions.with(key, f)).await
 }
 
 async fn launch_off_main(
-    sessions: Arc<Mutex<HashMap<SessionKey, LaunchSession>>>,
+    sessions: Arc<Sessions>,
     app_id: String,
     prefix: String,
     project: Option<String>,
 ) -> Result<LaunchStep, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let mut map = sessions.lock().map_err(|_| "session lock poisoned".to_string())?;
-        let s = map.entry(session_key(&prefix, &app_id)).or_insert_with(LaunchSession::new);
-        Ok(s.launch(&app_id, &prefix, project.as_deref()).clone())
+        sessions.in_turn(session_key(&prefix, &app_id),
+                         |s| s.launch(&app_id, &prefix, project.as_deref()).clone())
     })
     .await
     .map_err(|e| format!("launch task failed: {e}"))?
@@ -382,7 +406,8 @@ pub async fn clean_exit_app(
     app_id: String,
     prefix: String,
 ) -> Result<LaunchStep, String> {
-    with_session_off_main(state.sessions.clone(), &prefix, &app_id, |s| s.clean_exit().clone()).await
+    let (sessions, key) = (state.sessions.clone(), session_key(&prefix, &app_id));
+    off_main(move || sessions.in_turn(key, |s| s.clean_exit().clone())).await
 }
 
 /// Manual "Force quit" for a hung `app_id` in `prefix`.
@@ -658,4 +683,43 @@ pub async fn update_adobe_apps(
     })
     .await
     .map_err(estr)?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
+
+    #[test]
+    fn one_app_being_cleaned_up_does_not_hold_up_the_others() {
+        let sessions = Arc::new(Sessions::default());
+        let ((started, is_started), (finish, finished)) = (channel(), channel::<()>());
+        let s = sessions.clone();
+        let cleanup = std::thread::spawn(move || s.in_turn(session_key("/p/a", "photoshop"), |_| {
+            started.send(()).unwrap();
+            finished.recv().unwrap();
+        }));
+        is_started.recv().unwrap();
+        let answers = |key: SessionKey, in_turn: bool| {
+            let (s, (tx, rx)) = (sessions.clone(), channel());
+            std::thread::spawn(move || {
+                let _ = if in_turn { s.in_turn(key, |_| ()) } else { s.with(key, |_| ()) };
+                let _ = tx.send(());
+            });
+            rx
+        };
+        let soon = Duration::from_secs(10);
+        // Force quit and the alive checks of other apps, and a launch in another prefix, go ahead.
+        assert!(answers(session_key("/p/a", "premiere"), false).recv_timeout(soon).is_ok());
+        assert!(answers(session_key("/p/b", "photoshop"), true).recv_timeout(soon).is_ok());
+        // The same app, and a launch into the prefix that is being closed, wait.
+        let same = answers(session_key("/p/a", "photoshop"), false);
+        let launch = answers(session_key("/p/a", "premiere"), true);
+        assert!(same.recv_timeout(Duration::from_millis(200)).is_err());
+        assert!(launch.recv_timeout(Duration::from_millis(200)).is_err());
+        finish.send(()).unwrap();
+        cleanup.join().unwrap().unwrap();
+        assert!(same.recv_timeout(soon).is_ok() && launch.recv_timeout(soon).is_ok());
+    }
 }
