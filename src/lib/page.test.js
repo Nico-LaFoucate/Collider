@@ -52,3 +52,47 @@ test("opening All apps re-reads which apps are open", async () => {
   assert.equal(c.apps.length, 1);
   assert.equal(c.error, null);
 });
+
+test("switching prefix takes the old prefix's cards off the screen at once", async () => {
+  const { c } = await start(["prefix", "apps", "programs", "info", "health", "dotnet48", "useprefix", "refreshing", "error"], {
+    listApps: () => ({ apps: [photoshop({ running: true, pid: 7 })], programs: [{ id: "program-x", name: "X" }], dotnet48: true }),
+  });
+  assert.equal(c.apps.length, 1);
+  const list = deferred();
+  fake.on.listApps = () => list.promise;
+  const done = c.useprefix(B);
+  await settle();
+  assert.equal(c.prefix, B);
+  assert.deepEqual([c.apps.length, c.programs.length, c.dotnet48], [0, 0, false], "nothing of the old prefix under the new one");
+  list.reject(new Error("no answer"));
+  await done;
+  assert.deepEqual([c.apps.length, c.refreshing], [0, false]);
+  assert.match(c.error, /no answer/);
+});
+
+test("a slow answer about the old prefix is dropped after a switch", async () => {
+  const slow = deferred();
+  const { c } = await start(["prefix", "apps", "info", "health", "refresh", "useprefix", "refreshing"]);
+  fake.on.listApps = (p) => (p === A ? slow.promise : { apps: [photoshop({ pid: 2, running: true })], programs: [] });
+  const old = c.refresh();
+  await settle();
+  await c.useprefix(B);
+  slow.resolve({ apps: [photoshop({ pid: 1, running: true })], programs: [] });
+  await old;
+  assert.equal(c.apps[0].pid, 2);
+  assert.equal(c.info.wineprefix, B);
+  assert.equal(c.refreshing, false);
+});
+
+test("an old prefix's failed answer says nothing about the new one", async () => {
+  const slow = deferred();
+  const { c } = await start(["apps", "info", "refresh", "useprefix", "error"]);
+  fake.on.prefixInfo = (p) => (p === A ? slow.promise : { valid: true, wineprefix: p });
+  const old = c.refresh();
+  await settle();
+  await c.useprefix(B);
+  slow.reject(new Error("old prefix"));
+  await old;
+  assert.equal(c.error, null);
+  assert.equal(c.info.wineprefix, B);
+});

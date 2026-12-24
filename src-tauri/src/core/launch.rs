@@ -44,12 +44,28 @@ pub struct LaunchSession {
 /// One variable out of a live process's real environment (`/proc/<pid>/environ`).
 /// Used when ADOPTING an app Collider did not start, so its reported state is observed rather
 /// than guessed.
+///
+/// A process whose main thread has ended while others run on reads as empty there; the environment is
+/// then read through one of its other threads, as the engine does.
 fn proc_env(pid: u32, key: &str) -> Option<String> {
-    let data = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
+    let read = |p: std::path::PathBuf| std::fs::read(p).ok().filter(|d| !d.is_empty());
+    let data = read(format!("/proc/{pid}/environ").into()).or_else(|| {
+        std::fs::read_dir(format!("/proc/{pid}/task")).ok()?
+            .flatten()
+            .find_map(|t| read(t.path().join("environ")))
+    })?;
     let want = format!("{key}=");
     data.split(|&b| b == 0)
         .filter_map(|e| std::str::from_utf8(e).ok())
         .find_map(|s| s.strip_prefix(want.as_str()).map(|v| v.to_string()))
+}
+
+/// Does `pid` run in `prefix`? By the WINEPREFIX in its own environment; the same folder reached by
+/// another path (a symlinked home) counts. False when that cannot be read.
+fn runs_in(pid: u32, prefix: &str) -> bool {
+    let Some(own) = proc_env(pid, "WINEPREFIX") else { return false };
+    own.trim_end_matches('/') == prefix.trim_end_matches('/')
+        || matches!((std::fs::canonicalize(&own), std::fs::canonicalize(prefix)), (Ok(a), Ok(b)) if a == b)
 }
 
 impl LaunchSession {
@@ -135,6 +151,12 @@ impl LaunchSession {
         // /proc/<pid>/environ was gone with it, the card also claimed "X11" and "Neutron wine
         // missing". Every one of those was invented. If it is not alive, say nothing.
         if !pid_alive(pid) {
+            return &self.step;
+        }
+        // ⛔ AND A PID OF ANOTHER PREFIX. The list it comes from can be the one of the prefix the
+        // user just switched away from; Force quit on this card would then kill the other
+        // prefix's app, with its unsaved work.
+        if !runs_in(pid, prefix) {
             return &self.step;
         }
         self.app_id = app_id.to_string();
@@ -299,7 +321,12 @@ mod tests {
     struct App(Child);
     impl App {
         fn open(prefix: &str) -> Self {
-            App(Command::new("sleep").arg("60").env("WINEPREFIX", prefix).spawn().unwrap())
+            let app = App(Command::new("sleep").arg("60").env("WINEPREFIX", prefix).spawn().unwrap());
+            // spawn() can return a moment before the kernel shows the new process's environment.
+            while proc_env(app.pid(), "WINEPREFIX").is_none() {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            app
         }
         fn pid(&self) -> u32 { self.0.id() }
         fn close(&mut self) {
@@ -424,5 +451,23 @@ mod tests {
             assert!(matches!(s.launch("photoshop", "/p/a", None), LaunchStep::Failed { at, .. } if at == "resolving"));
             assert_eq!(cli.calls().last().unwrap(), "--json prefix info /p/a");
         }
+    }
+
+    #[test]
+    fn a_process_of_another_prefix_is_not_adopted() {
+        let a = App::open("/p/a");
+        let mut s = LaunchSession::new();
+        assert_eq!(*s.adopt("photoshop", "/p/b", a.pid()), LaunchStep::Idle);
+        assert_eq!(s.pid, None);
+        assert_eq!(*s.adopt("photoshop", "/p/a2", a.pid()), LaunchStep::Idle);
+        assert!(matches!(s.adopt("photoshop", "/p/a/", a.pid()), LaunchStep::Running { .. }));
+        // The same folder by another path (a symlinked home) is the same prefix.
+        let tmp = std::env::temp_dir().join(format!("collider-adopt-{}", std::process::id()));
+        std::fs::create_dir_all(tmp.join("real")).unwrap();
+        std::os::unix::fs::symlink(tmp.join("real"), tmp.join("link")).unwrap();
+        let real = App::open(tmp.join("real").to_str().unwrap());
+        let mut s = LaunchSession::new();
+        assert!(matches!(s.adopt("photoshop", tmp.join("link").to_str().unwrap(), real.pid()), LaunchStep::Running { .. }));
+        std::fs::remove_dir_all(&tmp).ok();
     }
 }

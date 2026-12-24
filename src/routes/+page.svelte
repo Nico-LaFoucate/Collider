@@ -14,7 +14,7 @@
   import PluginsPanel from "$lib/PluginsPanel.svelte";
   import SupportPanel from "$lib/SupportPanel.svelte";
   import { upd, startUpdateChecks, stopUpdateChecks, setUpdateHooks, check, checkNow,
-           runUpdate, runYearlyInstall, targetLabels, anyJob, outcomeFor } from "$lib/updates.svelte.js";
+           runUpdate, runYearlyInstall, targetLabels, anyJob, outcomeFor, ukey } from "$lib/updates.svelte.js";
   import { updateAllPlan, hasVerifiedUpdate, prefixSummary, readyCount, activeUpdate, waitSentence,
            cardView, joinNames, installedLabel, targetLabel, upToSize, downloadDetail, prefixError,
            SPEECH_APPS, SPEECH_LABEL, SPEECH_HELP, rowKey } from "$lib/updates-logic.js";
@@ -152,6 +152,9 @@
   let dotnetJob = $state({ running: false, msg: null, err: null });
   let dotnetNeeded = $derived(dotnet48 ? [] : programs.filter((p) => p.needs_dotnet === "4.8").map((p) => p.name));
   let refreshing = $state(false); // header Refresh button state
+  // The app list has been read (or that failed): an empty one means nothing is installed.
+  const listRead = $derived(!refreshing && !!(info || error));
+  let refreshRun = 0;             // the newest refresh; an older one's answers are dropped
 
   // --- view switching + Preferences (settings) ---
   let view = $state("apps");                    // "apps" | "plugins" | "prefixes" | "mudhut" | "preferences" | "support"
@@ -730,8 +733,7 @@
       });
       progPrefix = { running: false, pct: 0, msg: "", err: null };
       if (r?.prefix) {
-        prefix = r.prefix;
-        prefixValid = true;
+        setPrefix(r.prefix, true);
         await loadPrefixes();
         await refresh();
       }
@@ -756,7 +758,7 @@
                     { path });
       await loadPrefixes();
       const wp = await workingPrefix();
-      prefix = wp.prefix; prefixValid = wp.valid;
+      setPrefix(wp.prefix, wp.valid);
       if (prefixValid) await refresh(); else { info = null; health = null; loadProgramsTarget(); }
       return r;
     } catch (e) { prefixMsg = String(e); }
@@ -771,12 +773,25 @@
     if (dir) await adoptPrefix(dir);
   }
 
+  // Every change of the working prefix goes through here. What was read from the old one leaves the
+  // screen at once: a card of the old prefix's app under the new prefix's path would take up, and
+  // could force quit, the app open in the old prefix.
+  function setPrefix(path, valid) {
+    if (path !== prefix) {
+      refreshRun++;   // an answer still on its way is about the old prefix
+      refreshing = false;
+      apps = []; programs = []; dotnet48 = false;
+      info = null; health = null;
+    }
+    prefix = path;
+    prefixValid = valid;
+  }
+
   // Switch the whole app over to `path`.
   async function useprefix(path) {
     try {
       await selectPrefix(path);
-      prefix = path;
-      prefixValid = true;
+      setPrefix(path, true);
       await loadPrefixes();
       await refresh();
     } catch (e) { prefixMsg = String(e); }
@@ -788,7 +803,7 @@
       await removePrefix(path);
       await loadPrefixes();
       const wp = await workingPrefix();
-      prefix = wp.prefix; prefixValid = wp.valid;
+      setPrefix(wp.prefix, wp.valid);
       if (prefixValid) await refresh(); else loadProgramsTarget();
     } catch (e) { prefixMsg = String(e); }
   }
@@ -917,27 +932,35 @@
   }
 
   async function refresh() {
+    const p = prefix, run = ++refreshRun;
+    const current = () => run === refreshRun;
     error = null;
     refreshing = true;
     try {
-      info = await prefixInfo(prefix);
+      const i = await prefixInfo(p);
+      if (!current()) return;
+      info = i;
       // Health is ADVISORY — never let it block the library. A build tester's Apps view rendered
       // completely empty because doctor threw here and listApps below never ran (2026-08-08).
       // Whatever is wrong with a prefix, the user should still see and be able to launch the apps
       // that are installed in it.
-      try { health = await doctor(prefix); } catch (e) { health = null; }
-      const cat = await listApps(prefix);          // the app catalog + install status
+      const h = await doctor(p).catch(() => null);
+      if (!current()) return;
+      health = h;
+      const cat = await listApps(p);          // the app catalog + install status
+      if (!current()) return;
       showApps(cat);
       // Re-read what Mud Hut says about this prefix too (locally, Adobe is not contacted): which
       // apps are open decides whether Update is offered, and an app closed outside Collider
       // would otherwise keep "Close … first" until the next scheduled check.
-      check([prefix], { offline: true, partial: true, skipIfBusy: true });
+      check([p], { offline: true, partial: true, skipIfBusy: true });
     } catch (e) {
+      if (!current()) return;
       error = String(e);
       info = null;
       health = null;
     } finally {
-      refreshing = false;
+      if (current()) refreshing = false;
     }
   }
 
@@ -1145,11 +1168,11 @@
     {:else}
     <section class="grid">
       <!-- One widget per installed app, tinted to its brand color. -->
-      {#each apps as app (app.id)}
+      {#each apps as app (ukey(prefix, app.id))}
         <AppCard {app} {prefix} {info} {neutronBusy}
                  onupdate={(action, row) => openUpdate(prefix, action, row)} onexit={onAppExit} />
       {/each}
-      {#if apps.length === 0}
+      {#if apps.length === 0 && listRead}
         <div class="empty-apps">{$tr('No apps detected in this prefix — hit ↻ Refresh.')}</div>
       {/if}
     </section>
@@ -1190,11 +1213,11 @@
       {/if}
       {#if programs.length}
         <div class="grid">
-          {#each programs as app (app.id)}
+          {#each programs as app (ukey(prefix, app.id))}
             <AppCard {app} {prefix} {info} {neutronBusy} onexit={onAppExit} />
           {/each}
         </div>
-      {:else if !progInstall.running}
+      {:else if !progInstall.running && listRead}
         <div class="programs-empty">{$tr('No other programs in this prefix yet.')}</div>
       {/if}
     </section>
