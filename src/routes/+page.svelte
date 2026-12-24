@@ -322,7 +322,9 @@
                     note: r?.exit ? (r.message ?? r.reason ?? null) : null };
       // Point the Apps view at the freshly-installed prefix AND persist it — an install into a
       // non-default location used to be forgotten on restart, leaving the library empty.
-      await adoptPrefix(target);
+      const at = await adoptPrefix(target);
+      // It is the prefix in use now, no longer a new one: "Install another" starts from it.
+      if (at && at === prefix && mhTarget === target) resetTarget();
     } catch (e) {
       mhInstall = { ...mhInstall, phase: "error", error: String(e) };
     }
@@ -739,10 +741,13 @@
   // Register `dir` and, if nothing was selected, start using it. Used by the first-run panel,
   // the Prefixes tab, and after a Mud Hut install — which can land a prefix somewhere other
   // than the default, a pointer that used to be held in memory only and lost on restart.
+  // Resolves with its path as registered, or nothing when it was refused (the message is shown).
   async function adoptPrefix(dir, name = null) {
     prefixMsg = null; error = null;
     try {
-      await useprefix(await addPrefix(dir, name));
+      const at = await addPrefix(dir, name);
+      await useprefix(at);
+      return at;
     } catch (e) { prefixMsg = String(e); error = String(e); }
   }
 
