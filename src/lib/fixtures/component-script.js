@@ -41,7 +41,7 @@ export async function loadComponent(file, { cache }) {
     export const getCurrentWebview = () => ({ onDragDropEvent: async () => () => {} });
     export const open = async () => null;`);
   cpSync(join(lib, "i18n"), join(out, "i18n"), { recursive: true });
-  for (const plain of ["updates-logic.js", "install-choice.js"]) cpSync(join(lib, plain), join(out, plain));
+  for (const plain of ["updates-logic.js", "install-choice.js", "neutron-logic.js"]) cpSync(join(lib, plain), join(out, plain));
 
   const scriptOf = (name) => readFileSync(join(lib, name), "utf8").split("<script>")[1].split("</script>")[0];
   const local = new Set();

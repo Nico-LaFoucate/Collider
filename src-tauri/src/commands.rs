@@ -165,8 +165,15 @@ pub fn discover_prefixes() -> Result<Value, String> {
     Ok(serde_json::json!({ "found": found }))
 }
 
+/// The folder typed under "Install into", as the path the rest of Collider uses for it.
 #[tauri::command]
-pub fn add_prefix(path: String, name: Option<String>) -> Result<(), String> {
+pub async fn install_target(path: String) -> Result<String, String> {
+    off_main(move || crate::core::prefixes::install_target(&path)).await
+}
+
+/// Resolves with the path as registered ("~/x" is stored as the absolute path).
+#[tauri::command]
+pub fn add_prefix(path: String, name: Option<String>) -> Result<String, String> {
     crate::core::prefixes::add(&path, name.as_deref())
 }
 
@@ -465,10 +472,23 @@ pub fn appimage_path() -> Option<String> {
     std::env::var("APPIMAGE").ok().filter(|p| !p.is_empty())
 }
 
-/// `neutron uninstall`; the confirmation (and the separate prefixes question) is the UI's.
+/// What an uninstall would touch, for its confirmation: `prefixes` is every prefix Neutron knows.
 #[tauri::command]
-pub async fn neutron_uninstall(delete_prefixes: bool) -> Result<Value, String> {
-    off_main(move || crate::neutron::uninstall(delete_prefixes).map_err(estr)).await
+pub async fn neutron_uninstall_plan() -> Result<Value, String> {
+    off_main(|| crate::neutron::uninstall_plan().map_err(estr)).await
+}
+
+/// `neutron uninstall`; the confirmation (and the separate prefixes question) is the UI's.
+/// `trash_prefixes`: the prefixes it listed, moved to the trash first and forgotten here.
+#[tauri::command]
+pub async fn neutron_uninstall(trash_prefixes: Vec<String>) -> Result<Value, String> {
+    off_main(move || {
+        crate::neutron::uninstall(&trash_prefixes, |p| {
+            let _ = crate::core::prefixes::remove(p);
+        })
+        .map_err(estr)
+    })
+    .await
 }
 
 /// Every piece's version, plus Collider's own. `cli: null` means the CLI is not installed.
@@ -577,8 +597,8 @@ pub async fn check_adobe_updates(
 ///
 /// `version` installs a specific yearly version (`--version MAJOR`), `allow_unverified` follows the
 /// user's confirmation of a yearly version Neutron has not verified, `speech_packs` adds Premiere
-/// Pro's speech-to-text languages, `remove_previous` removes the previous yearly version after the
-/// new one installs. All are the user's choices in the dialog; absent means off.
+/// Pro's speech-to-text languages, `remove_previous` names the one older version to remove after
+/// the new one installs. All are the user's choices in the dialog; absent means off.
 // One argument per field the page sends: a Tauri command's parameters ARE its IPC shape.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
@@ -590,7 +610,7 @@ pub async fn install_app(
     version: Option<String>,
     allow_unverified: Option<bool>,
     speech_packs: Option<bool>,
-    remove_previous: Option<bool>,
+    remove_previous: Option<String>,
     dry_run: Option<bool>,
     on_event: tauri::ipc::Channel<Value>,
 ) -> Result<Value, String> {
@@ -598,7 +618,7 @@ pub async fn install_app(
         version,
         allow_unverified: allow_unverified.unwrap_or(false),
         speech_packs: speech_packs.unwrap_or(false),
-        remove_previous: remove_previous.unwrap_or(false),
+        remove_previous,
         dry_run: dry_run.unwrap_or(false),
     };
     tauri::async_runtime::spawn_blocking(move || {

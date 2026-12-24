@@ -30,6 +30,13 @@ export async function discoverPrefixes() {
   return await invoke("discover_prefixes");
 }
 
+/** The path to install into for a folder typed under "Install into": "~/x" comes back absolute, and a
+ *  registered prefix as it is registered. Rejects with the reason when it is not a full path. */
+export async function installTarget(path) {
+  return await invoke("install_target", { path });
+}
+
+/** Register a prefix. Resolves with its path as registered: a typed "~/x" comes back absolute. */
 export async function addPrefix(path, name = null) {
   return await invoke("add_prefix", { path, name });
 }
@@ -255,9 +262,15 @@ export async function appimagePath() {
   return await invoke("appimage_path");
 }
 
-/** `neutron uninstall`. Prefixes are deleted only when deletePrefixes is true. */
-export async function neutronUninstall(deletePrefixes) {
-  return await invoke("neutron_uninstall", { deletePrefixes });
+/** What an uninstall would touch: { prefixes: [every prefix Neutron knows], ... }. Removes nothing. */
+export async function neutronUninstallPlan() {
+  return await invoke("neutron_uninstall_plan");
+}
+
+/** `neutron uninstall`, after moving `trashPrefixes` (the paths the user was shown) to the trash. Resolves with
+ *  { ok, removed, failed, prefixes_not_removed, prefixes_trashed }; `ok:false` when `failed` stayed behind. */
+export async function neutronUninstall(trashPrefixes = []) {
+  return await invoke("neutron_uninstall", { trashPrefixes });
 }
 
 // --- Mud Hut installer: app catalog + streaming install ------------------------
@@ -274,11 +287,11 @@ export async function mudhutApps(source = null) {
  *  Hut exited non-zero after it; `ok:false` is then a failure in Mud Hut's words), or rejects with
  *  the error message. `version` picks a yearly version (`--version MAJOR`), `allowUnverified`
  *  is the user's informed choice of Adobe's newest build, tested by Neutron or not, `speechPacks`
- *  adds Premiere Pro's speech-to-text languages, `removePrevious` removes the previous yearly
- *  version (the result's `removed_previous` says what happened to each). `dryRun` only asks for the
+ *  adds Premiere Pro's speech-to-text languages, `removePrevious` is the one older version to
+ *  remove once this one is installed (the result's `removed_previous` says what happened to it). `dryRun` only asks for the
  *  plan: the build, `verified`, and Adobe's `newest` when that is another build. */
 export async function installApp({ app, method, prefix, source = null, version = null, allowUnverified = false,
-                                   speechPacks = false, removePrevious = false, dryRun = false, onEvent }) {
+                                   speechPacks = false, removePrevious = null, dryRun = false, onEvent }) {
   const channel = new Channel();
   channel.onmessage = (ev) => onEvent?.(ev);
   return await invoke("install_app", { app, method, prefix, source, version, allowUnverified, speechPacks,

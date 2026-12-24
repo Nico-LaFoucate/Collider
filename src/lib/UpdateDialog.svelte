@@ -34,7 +34,7 @@
   });
 
   function confirm() {
-    const a = dialogAction(req, choices);
+    const a = dialogAction(req, choices, upd.prefixes[req.prefix]?.apps ?? []);
     if (a) onconfirm?.(a);
   }
   function onkeydown(e) { if (e.key === "Escape") oncancel?.(); }

@@ -299,8 +299,10 @@ pub struct InstallOpts {
     /// `--speech-packs`: also install Premiere Pro's speech-to-text languages (about 13.8 GB).
     /// Off unless the user asks, as in Creative Cloud (DECISIONS C70).
     pub speech_packs: bool,
-    /// `--remove-previous`: remove the previous yearly version once the new one is installed.
-    pub remove_previous: bool,
+    /// The one older version to remove once the new one is installed ("26.3.0.12"), with
+    /// `mudhut remove APP --version V`. Not `--remove-previous`: that removes EVERY older yearly
+    /// version, and the dialog names one.
+    pub remove_previous: Option<String>,
 }
 
 fn install_stream_with(
@@ -312,6 +314,7 @@ fn install_stream_with(
     opts: &InstallOpts,
     on_event: &mut dyn FnMut(Value),
 ) -> anyhow::Result<Value> {
+    let prefix = &crate::core::prefixes::normalize_path(prefix).map_err(|e| anyhow!(e))?;
     let mut args: Vec<String> = vec![
         "install".into(), app.into(),
         "--method".into(), method.into(),
@@ -331,9 +334,6 @@ fn install_stream_with(
     if opts.speech_packs {
         args.push("--speech-packs".into());
     }
-    if opts.remove_previous {
-        args.push("--remove-previous".into());
-    }
     if opts.dry_run {
         args.push("--dry-run".into());
     }
@@ -345,6 +345,8 @@ fn install_stream_with(
     if let Some(mut r) = s.result {
         if s.exit != Some(0) {
             r["exit"] = s.exit.map(Value::from).unwrap_or(Value::Null);
+        } else if let (Some(old), false, true) = (&opts.remove_previous, opts.dry_run, r["ok"] == true) {
+            r["removed_previous"] = Value::Array(vec![remove_version(bin, app, prefix, old, on_event)]);
         }
         return Ok(r);
     }
@@ -352,6 +354,28 @@ fn install_stream_with(
         return Err(anyhow!("mudhut install exited with {} and reported no result", exit_label(s.exit)));
     }
     Err(anyhow!("mudhut install finished without a result"))
+}
+
+/// Remove one installed version of an app (`mudhut remove APP --version V`, Adobe's own uninstaller,
+/// settings kept) after the new yearly version installed. The answer is an entry of the install
+/// result's `removed_previous`: a version that could not be removed stays, with the reason.
+fn remove_version(bin: &str, app: &str, prefix: &str, version: &str, on_event: &mut dyn FnMut(Value)) -> Value {
+    let args: Vec<String> = ["remove", app, "--prefix", prefix, "--version", version].map(String::from).to_vec();
+    let why = match stream_with(bin, &args, true, on_event) {
+        Err(e) => format!("{e:#}"),
+        Ok(Streamed { error: Some(e), .. }) => {
+            e.get("message").and_then(|m| m.as_str()).unwrap_or("unknown error").to_string()
+        }
+        Ok(Streamed { result: Some(r), .. }) if r["ok"] == true => {
+            return serde_json::json!({ "version": version, "removed": true });
+        }
+        // clap's answer to a subcommand it does not know: exit 2 and nothing on stdout.
+        Ok(Streamed { result: None, exit: Some(2), .. }) => {
+            "Removing one version needs a newer Mud Hut. Update Neutron in Preferences.".to_string()
+        }
+        Ok(s) => format!("mudhut remove exited with {} and reported no result", exit_label(s.exit)),
+    };
+    serde_json::json!({ "version": version, "removed": false, "message": why })
 }
 
 /// The choices behind one `mudhut update` run, all made by the user in the update dialog.
@@ -601,6 +625,21 @@ pub(crate) mod tests {
             ["--json", "install", "photoshop", "--method", "offline", "--prefix", "/home/u/My Prefix",
              "--source", "/m/disc.iso"]
         );
+    }
+
+    /// "~/x" typed into "Install into" made Mud Hut fill a folder named "~" (no shell expands it).
+    #[test]
+    fn install_never_passes_a_tilde_or_a_relative_prefix() {
+        let f = fake("echo '{\"event\":\"result\",\"ok\":true}'\n");
+        let run = |p: &str| install_stream_with(&f.bin, "photoshop", "windows", p, Some("/m/c"), &InstallOpts::default(), &mut |_| {});
+        run("~/Neutron-Prefixes/Adobe").unwrap();
+        let want = format!("{}/Neutron-Prefixes/Adobe", std::env::var("HOME").unwrap());
+        assert_eq!(argv(&f)[5..7], ["--prefix".to_string(), want]);
+        std::fs::remove_file(f.dir.join("args")).unwrap();
+        for bad in ["", " ", "rel/x"] {
+            assert!(run(bad).is_err(), "{bad:?}");
+        }
+        assert!(argv(&f).is_empty(), "mudhut must not have run");
     }
 
     #[test]
@@ -869,13 +908,71 @@ pub(crate) mod tests {
     #[test]
     fn install_argv_with_yearly_and_speech_options() {
         let f = fake_output("{\"event\":\"result\",\"ok\":true}\n", "", 0);
-        let o = InstallOpts { version: Some("27".into()), allow_unverified: true, speech_packs: true, remove_previous: true, dry_run: false };
+        let o = InstallOpts { version: Some("27".into()), allow_unverified: true, speech_packs: true, remove_previous: None, dry_run: false };
         install_stream_with(&f.bin, "premiere", "download", "/p", None, &o, &mut |_| {}).unwrap();
         assert_eq!(argv(&f), ["--json", "install", "premiere", "--method", "download", "--prefix", "/p",
-                              "--version", "27", "--allow-unverified", "--speech-packs", "--remove-previous"]);
+                              "--version", "27", "--allow-unverified", "--speech-packs"]);
         install_stream_with(&f.bin, "premiere", "download", "/p", None, &InstallOpts::default(), &mut |_| {}).unwrap();
         assert_eq!(argv(&f), ["--json", "install", "premiere", "--method", "download", "--prefix", "/p"],
                    "speech packs are off unless asked for");
+    }
+
+    /// A fake that records every call (one line of arguments each, in `<dir>/calls`) and answers
+    /// `install` with `install` and `remove` with `remove` (shell).
+    fn fake_install_remove(install: &str, remove: &str) -> Fake {
+        let dir = fake_dir();
+        let script = format!("echo \"$*\" >> '{}/calls'\ncase \"$2\" in\ninstall) {install} ;;\nremove) {remove} ;;\nesac\n",
+                             dir.display());
+        fake_in(dir, &script)
+    }
+    fn calls(f: &Fake) -> Vec<String> {
+        std::fs::read_to_string(f.dir.join("calls")).unwrap_or_default().lines().map(str::to_string).collect()
+    }
+    const INSTALLED: &str = r#"echo '{"event":"result","ok":true,"version":"27.0.0.40","removed_previous":[]}'"#;
+    fn yearly(version: &str, dry_run: bool) -> InstallOpts {
+        InstallOpts { version: Some("27".into()), remove_previous: Some(version.into()), dry_run, ..InstallOpts::default() }
+    }
+
+    /// Premiere Pro 2025 and 2026 installed, 2027 installed with "Remove Premiere Pro 2026": only
+    /// 26.3.0.12 may be named. `install --remove-previous` removes every older version.
+    #[test]
+    fn only_the_named_previous_version_is_removed() {
+        let f = fake_install_remove(INSTALLED,
+            r#"echo '{"event":"result","ok":true,"app":"premiere","removed":[{"version":"26.3.0.12","year":"2026","removed":true}]}'"#);
+        let r = install_stream_with(&f.bin, "premiere", "download", "/p", None, &yearly("26.3.0.12", false), &mut |_| {}).unwrap();
+        assert_eq!(calls(&f), ["--json install premiere --method download --prefix /p --version 27",
+                               "--json remove premiere --prefix /p --version 26.3.0.12"]);
+        assert_eq!(r["version"], "27.0.0.40", "the answer is still the install's");
+        assert_eq!(r["removed_previous"], serde_json::json!([{"version": "26.3.0.12", "removed": true}]));
+    }
+
+    #[test]
+    fn a_previous_version_that_stays_is_reported_with_the_reason() {
+        let f = fake_install_remove(INSTALLED,
+            r#"echo '{"event":"error","code":"not-removable","message":"It was copied without records."}'; exit 1"#);
+        let r = install_stream_with(&f.bin, "premiere", "download", "/p", None, &yearly("26.3.0.12", false), &mut |_| {}).unwrap();
+        assert_eq!(r["ok"], true, "the new version is installed");
+        assert_eq!(r["removed_previous"], serde_json::json!([{"version": "26.3.0.12", "removed": false,
+                                                             "message": "It was copied without records."}]));
+        // A Mud Hut without `remove` (clap: usage error on stderr, exit 2, nothing on stdout).
+        let f = fake_install_remove(INSTALLED, "exit 2");
+        let r = install_stream_with(&f.bin, "premiere", "download", "/p", None, &yearly("26.3.0.12", false), &mut |_| {}).unwrap();
+        assert_eq!(r["removed_previous"][0]["removed"], false);
+        assert!(r["removed_previous"][0]["message"].as_str().unwrap().contains("newer Mud Hut"), "{r}");
+    }
+
+    #[test]
+    fn nothing_is_removed_unless_the_new_version_installed() {
+        for (install, dry_run) in [
+            (r#"echo '{"event":"result","ok":false,"message":"m"}'; exit 1"#, false),
+            (r#"echo '{"event":"error","message":"no network"}'; exit 5"#, false),
+            (r#"echo '{"event":"result","ok":true}'; exit 1"#, false),
+            (r#"echo '{"event":"result","ok":true,"dry_run":true}'"#, true),
+        ] {
+            let f = fake_install_remove(install, "echo '{}'");
+            let _ = install_stream_with(&f.bin, "premiere", "download", "/p", None, &yearly("26.3.0.12", dry_run), &mut |_| {});
+            assert_eq!(calls(&f).len(), 1, "{install}: only the install may run");
+        }
     }
 
     /// What the finished Mud Hut (build 3c6e464) printed for `check-updates --offline` on two lab
@@ -912,7 +1009,7 @@ pub(crate) mod tests {
         let prefix = std::env::temp_dir().join("collider-real-mudhut-dry-run-prefix");
         let prefix = prefix.to_string_lossy();
         // Audition 25 is not verified (DRAFT list): with the user's confirmation it resolves.
-        let o = InstallOpts { version: Some("25".into()), allow_unverified: true, speech_packs: false, remove_previous: true, dry_run: false };
+        let o = InstallOpts { version: Some("25".into()), allow_unverified: true, speech_packs: false, remove_previous: None, dry_run: false };
         let mut seen = Vec::new();
         let r = install_stream_with(&bin, "audition", "download", &prefix, None, &o, &mut |v| seen.push(v))
             .expect("the real Mud Hut must accept Collider's argv");

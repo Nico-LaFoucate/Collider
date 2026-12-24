@@ -20,6 +20,7 @@ pub fn run() {
             commands::choose_folder,
             commands::list_prefixes,
             commands::discover_prefixes,
+            commands::install_target,
             commands::add_prefix,
             commands::remove_prefix,
             commands::rename_prefix,
@@ -58,6 +59,7 @@ pub fn run() {
             // Neutron itself
             commands::neutron_setup,
             commands::appimage_path,
+            commands::neutron_uninstall_plan,
             commands::neutron_uninstall,
             commands::versions,
             // Mud Hut installer — app catalog + streaming install

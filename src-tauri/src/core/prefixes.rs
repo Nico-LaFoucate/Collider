@@ -264,23 +264,73 @@ fn save(mut f: impl FnMut(&mut settings::Settings)) -> Result<(), String> {
     settings::save(&s).map_err(|e| e.to_string())
 }
 
+/// The absolute path of a prefix folder the user typed. No shell sees it, so `~/x` would be a folder
+/// named "~" in the current one: a leading `~` is HOME here, and anything that is not a full path is
+/// refused with a message to show.
+pub fn normalize_path(typed: &str) -> Result<String, String> {
+    normalize(typed, home().as_deref())
+}
+
+fn normalize(typed: &str, home: Option<&Path>) -> Result<String, String> {
+    // A folder chosen in the dialog exists: its name is taken as it is.
+    if Path::new(typed).is_absolute() && Path::new(typed).is_dir() {
+        return Ok(typed.to_string());
+    }
+    let p = typed.trim();
+    if p.is_empty() {
+        return Err("Enter the folder for the prefix first.".into());
+    }
+    let full = match (p.strip_prefix('~'), home) {
+        (Some(""), Some(h)) => h.to_path_buf(),
+        (Some(rest), Some(h)) if rest.starts_with('/') => h.join(rest.trim_start_matches('/')),
+        _ => PathBuf::from(p),
+    };
+    if !full.is_absolute() {
+        return Err(format!("Enter the full path of the folder, starting with / or ~/ (not {p})."));
+    }
+    Ok(full.to_string_lossy().into_owned())
+}
+
+/// The path an install into the folder the user typed goes by: absolute, and for a registered prefix
+/// the one it is registered with, also when it was typed through a link or with a slash at the end.
+/// The page locks a prefix by that path while something works in it.
+pub fn install_target(typed: &str) -> Result<String, String> {
+    Ok(as_registered(normalize_path(typed)?, &settings::load().prefixes))
+}
+
+fn as_registered(path: String, known: &[PrefixEntry]) -> String {
+    let bare = |p: &str| p.trim_end_matches('/').to_string();
+    known.iter().find(|e| bare(&e.path) == bare(&path))
+        .or_else(|| known.iter().find(|e| same_folder(&e.path, &path)))
+        .map_or(path, |e| e.path.clone())
+}
+
 /// Register a prefix. Idempotent on path; selects it if nothing is selected yet, so adding your
-/// first prefix doesn't then require a second click to use it.
-pub fn add(path: &str, name: Option<&str>) -> Result<(), String> {
+/// first prefix doesn't then require a second click to use it. Returns the path as registered
+/// (`normalize_path`), which is the one to use from then on.
+pub fn add(path: &str, name: Option<&str>) -> Result<String, String> {
+    let path = normalize_path(path)?;
+    let path = path.as_str();
     if !is_prefix(Path::new(path)) {
         return Err(format!("not a wine prefix (no drive_c): {path}"));
     }
-    let label = name.map(str::to_string).unwrap_or_else(|| suggest_name(path));
-    save(|s| {
-        if let Some(e) = s.prefixes.iter_mut().find(|e| e.path == path) {
-            e.name = label.clone();
-        } else {
-            s.prefixes.push(PrefixEntry { name: label.clone(), path: path.to_string() });
+    save(|s| register(s, path, name))?;
+    Ok(path.to_string())
+}
+
+/// A prefix that is already registered keeps the name the user gave it unless `name` is a new one.
+fn register(s: &mut settings::Settings, path: &str, name: Option<&str>) {
+    if let Some(e) = s.prefixes.iter_mut().find(|e| e.path == path) {
+        if let Some(n) = name {
+            e.name = n.to_string();
         }
-        if s.selected_prefix.is_none() {
-            s.selected_prefix = Some(path.to_string());
-        }
-    })
+    } else {
+        let name = name.map(str::to_string).unwrap_or_else(|| suggest_name(path));
+        s.prefixes.push(PrefixEntry { name, path: path.to_string() });
+    }
+    if s.selected_prefix.is_none() {
+        s.selected_prefix = Some(path.to_string());
+    }
 }
 
 /// Forget a prefix. Removes the registry entry ONLY — never touches the prefix on disk, which
@@ -319,6 +369,69 @@ pub fn selected() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_typed_prefix_path_is_made_absolute_or_refused() {
+        let home = Path::new("/home/u");
+        let n = |p: &str| normalize(p, Some(home));
+        assert_eq!(n("~/Neutron-Prefixes/Adobe").unwrap(), "/home/u/Neutron-Prefixes/Adobe");
+        assert_eq!(n("  ~/My Prefix \n").unwrap(), "/home/u/My Prefix");
+        assert_eq!(n("~").unwrap(), "/home/u");
+        assert_eq!(n("/mnt/big/Adobe 2026").unwrap(), "/mnt/big/Adobe 2026");
+        for bad in ["", "   ", "rel/x", "./x", "~other/x", "$HOME/x"] {
+            assert!(n(bad).is_err(), "{bad:?} must be refused");
+        }
+        assert!(n("rel/x").unwrap_err().contains("rel/x"), "the message names what was typed");
+        assert!(normalize("~/x", None).is_err(), "no HOME: never a folder named ~");
+    }
+
+    /// A folder chosen in the dialog keeps its exact name, a trailing space included.
+    #[test]
+    fn an_existing_folder_is_taken_as_it_is() {
+        let dir = std::env::temp_dir().join(format!("collider-prefix {} ", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.to_string_lossy().into_owned();
+        assert_eq!(normalize(&p, None).unwrap(), p);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_folder_typed_another_way_goes_by_its_registered_path() {
+        let dir = std::env::temp_dir().join(format!("collider-target-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("real")).unwrap();
+        std::os::unix::fs::symlink(dir.join("real"), dir.join("link")).unwrap();
+        let at = |p: &str| dir.join(p).to_string_lossy().into_owned();
+        let entry = |p: String| PrefixEntry { name: "x".into(), path: p };
+        let known = [entry(at("real")), entry("/mnt/gone/Adobe".into())];
+        assert_eq!(as_registered(at("link"), &known), at("real"));
+        assert_eq!(as_registered("/mnt/gone/Adobe/".into(), &known), "/mnt/gone/Adobe");
+        assert_eq!(as_registered(at("new"), &known), at("new"));
+        // Registered both ways: the one that was asked for.
+        let both = [entry(at("real")), entry(at("link"))];
+        assert_eq!(as_registered(at("link"), &both), at("link"));
+        assert!(install_target("rel/x").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Every Mud Hut install registers its target again: that must not undo the user's name for it.
+    #[test]
+    fn registering_a_known_prefix_again_keeps_its_name() {
+        let mut s = settings::Settings::default();
+        register(&mut s, "/mnt/big/Adobe", None);
+        assert_eq!((s.prefixes[0].name.as_str(), s.selected_prefix.as_deref()), ("Adobe", Some("/mnt/big/Adobe")));
+        register(&mut s, "/mnt/big/Adobe", Some("Client work"));
+        register(&mut s, "/mnt/big/Adobe", None);
+        assert_eq!(s.prefixes.len(), 1);
+        assert_eq!(s.prefixes[0].name, "Client work");
+    }
+
+    /// Not a prefix, so nothing is written to the settings; the message shows the expanded path.
+    #[test]
+    fn adding_a_tilde_path_looks_at_the_expanded_one() {
+        let e = add("~/collider-no-such-prefix", None).unwrap_err();
+        let want = home().unwrap().join("collider-no-such-prefix");
+        assert!(e.ends_with(&want.to_string_lossy().into_owned()), "{e}");
+    }
 
     #[test]
     fn cli_prefix_list_paths_come_from_the_cli_payload() {

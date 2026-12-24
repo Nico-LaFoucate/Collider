@@ -299,12 +299,35 @@ test("dialog actions: what runs on confirm", () => {
                    { op: "update", apps: ["premiere", "aftereffects"], to: null, allowUnverified: false });
   assert.deepEqual(dialogAction({ kind: "yearly", row }, { removePrevious: true }),
                    { op: "install", app: "premiere", version: "27", label: "Premiere Pro 2027", allowUnverified: true,
-                     removePrevious: true, speechPacks: false });
+                     removePrevious: "26.3.0.12", speechPacks: false }, "the version the dialog named, never \"every older one\"");
+  const y2025 = { ...premiere(), installed: { version: "25.6.0.5", year: 2025, managed_by: "hdpim" } };
+  assert.equal(dialogAction({ kind: "yearly", row: y2025 }, { removePrevious: true }).removePrevious, "25.6.0.5");
   // Mud Hut's own `major` wins (Photoshop 2027 is major 28, never the year).
   const ps = { ...photoshopUnverified(), new_major: { year: 2027, to: "28.0.0.50", label: "2027", major: 28, verified: true } };
   assert.equal(dialogAction({ kind: "yearly", row: ps }).version, "28");
   assert.equal(dialogAction({ kind: "yearly", row: ps }).allowUnverified, false,
                "a verified yearly version needs no --allow-unverified");
+});
+
+test("dialog actions: another installed year the dialog did not name is never part of the run", () => {
+  const y2026 = premiere(), ae = aftereffects();
+  const y2025 = { ...premiere(), installed: { version: "25.6.0.5", year: 2025, managed_by: "hdpim" },
+                  update: { ...premiere().update, to: "25.6.4.2", label: "25.6.4" } };
+  const req = { kind: "update", row: y2026, related: [ae] };
+  const also = { "also:aftereffects": true };
+  // `mudhut update premiere aftereffects` updates 2025 as well: one run per app, each with its build.
+  assert.deepEqual(dialogAction(req, also, [y2025, y2026, ae]).runs,
+                   [{ app: "premiere", to: "26.5.2.3" }, { app: "aftereffects", to: "26.5.0.9" }]);
+  assert.equal(dialogAction(req, also, [y2026, ae]).runs, undefined, "one year of each app: one run, as before");
+  // Update all: 2025 is held back (blocked), so it is listed as not included and must not run.
+  assert.deepEqual(dialogAction({ kind: "all", rows: [y2026, ae] }, {}, [y2025, y2026, ae]).runs?.map((r) => r.to),
+                   ["26.5.2.3", "26.5.0.9"]);
+  assert.equal(dialogAction({ kind: "all", rows: [y2025, y2026, ae] }, {}, [y2025, y2026, ae]).runs, undefined,
+               "every installed year was confirmed");
+  // Finishing 2026's update names 2026's build, also when Mud Hut no longer lists an update for it.
+  assert.equal(dialogAction({ kind: "finish", row: y2026 }, {}, [y2025, y2026]).to, "26.5.2.3");
+  assert.equal(dialogAction({ kind: "finish", row: { ...y2026, update: null } }, {}, [y2025, y2026]).to, "26.3.0.12");
+  assert.equal(dialogAction({ kind: "finish", row: y2026 }, {}, [y2026, ae]).to, null);
 });
 
 test("outcomes from Mud Hut's update events", () => {
@@ -359,7 +382,7 @@ test("the real Mud Hut output (3c6e464) renders: sizes are upper bounds, never c
   assert.ok(dialogModel({ kind: "update", row: lp }, { prefixName: "LrcRelease" }).lines.some((l) => l.includes("registers it")));
   assert.deepEqual(dialogAction({ kind: "yearly", row: lp }, {}),
                    { op: "install", app: "premiere", version: "26", label: "Premiere Pro 2026", allowUnverified: true,
-                     removePrevious: false, speechPacks: false });
+                     removePrevious: null, speechPacks: false });
   assert.equal(prefixSummary({ pstate: bad }).text, "This is not a prefix (it has no drive_c folder).");
 });
 

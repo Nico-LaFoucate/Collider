@@ -2,13 +2,14 @@
   import { t, tr, locale, setLocale, resolveLocale, systemLocale, LOCALE_LABELS, listSeparator, joinComma, joinAnd, splitPlaceholder } from "$lib/i18n";
   import { prefixInfo, doctor, listApps,
            getSettings, setSettings, settingsLocation, detectScale, getThemePresets, getIconSets,
-           importIconSet, versions, neutronSetup, neutronUninstall, appimagePath,
-           mudhutApps, installApp, workingPrefix,
+           importIconSet, versions, neutronSetup, neutronUninstall, neutronUninstallPlan, appimagePath,
+           mudhutApps, installApp, installTarget, workingPrefix,
            listPrefixes, discoverPrefixes, addPrefix, removePrefix, renamePrefix,
            selectPrefix, provisionPrefix, fontsCheck, fontsRepair, programsInstall, programsDotnet, chooseFolder,
            programsPrefixTarget, createProgramsPrefix, openPrefixTool, trashPrefix } from "$lib/api.js";
   import AppCard from "$lib/AppCard.svelte";
-  import { versionChoice, untestedOnlyChoice, UNTESTED_HELP } from "$lib/install-choice.js";
+  import { versionChoice, untestedOnlyChoice, mudHutTarget, newPrefixPath, UNTESTED_HELP } from "$lib/install-choice.js";
+  import { updateSummary, shouldUpdateAgain, uninstallSummary } from "$lib/neutron-logic.js";
   import UpdateDialog from "$lib/UpdateDialog.svelte";
   import ReportDialog from "$lib/ReportDialog.svelte";
   import PluginsPanel from "$lib/PluginsPanel.svelte";
@@ -66,7 +67,10 @@
                    { app: j.label, prefix: pname }));
       } else {
         const names = joinNames(j.apps.map((id) => upd.prefixes[p]?.apps?.find((a) => a.id === id)?.name ?? id));
-        jobs.push(j.apps.length === 1
+        if (j.later) {
+          jobs.push(t("{apps} are updating in “{prefix}”, one after another. If you close Collider, the one in progress keeps going, and the others are not updated.",
+                     { apps: names, prefix: pname }));
+        } else jobs.push(j.apps.length === 1
           ? t("{app} is updating in “{prefix}”. If you close Collider, the update keeps going, and Collider shows it again when you open it.",
               { app: names, prefix: pname })
           : t("{apps} are updating in “{prefix}”. If you close Collider, the update keeps going, and Collider shows it again when you open it.",
@@ -77,6 +81,9 @@
       jobs.push(nrun.kind === "update"
         ? t("Neutron is updating. If you close Collider now, the update stops partway.")
         : t("Neutron is being set up. If you close Collider now, setup stops partway."));
+    }
+    if (uninstalling) {
+      jobs.push(t("Neutron is being uninstalled. If you close Collider now, it can stop partway."));
     }
     if (progInstall.running) {
       jobs.push(t("{program} is installing a program. Close Collider after its installer finishes.",
@@ -174,7 +181,8 @@
   // The catalog request: phase loading | done | error. Without it a failed `mudhut apps` left
   // "Loading catalog…" on screen for good.
   let mhCatalogLoad = $state({ phase: "loading", error: null });
-  let mhTarget = $state("");  // install target prefix (editable); seeded from $HOME at startup
+  let mhTarget = $state("");  // install target prefix: the one in use unless the user picks another (resetTarget)
+  let mhNew = $state(false);  // "New prefix…" chosen under "Install into": the path field shows
   // phase: pick | installing | done | error. One install at a time; `prefix`, `name` and `method` are
   // the ones it was started with. It is also a job on its prefix (upd.jobs).
   let mhInstall = $state({ phase: "pick", app: null, name: null, method: null, prefix: null, stage: "", pct: 0, msg: "", error: null });
@@ -198,14 +206,22 @@
   function openMudHut() {
     view = "mudhut"; mhConfirm = null; mhPlanning = null; resetSource();
     mhMethod = mhInstall.phase === "pick" ? null : mhInstall.method;
+    if (mhInstall.phase === "pick") resetTarget();
   }
   function backToMethods() {
     if (mhMethod !== "updates") resetInstall();   // the Updates view does not show how it ended
     mhMethod = null; mhConfirm = null; mhPlanning = null; resetSource();
   }
-  // The user is done with this install's card. A running install is never forgotten.
+  function resetTarget() { mhNew = false; mhTarget = mudHutTarget(prefix, prefixValid, defaultNewPrefix); }
+  function pickTarget(path) {
+    mhNew = !path;
+    mhTarget = path || newPrefixPath(defaultNewPrefix, [...prefixes, ...discovered].map((p) => p.path));
+  }
+  // The user is done with this install's card. A running install is never forgotten. After one that
+  // worked the next starts from the prefix in use; after a failure the folder stays as it was chosen.
   function resetInstall() {
     if (mhInstall.phase === "installing") return;
+    if (mhInstall.phase === "done") resetTarget();
     mhInstall = { phase: "pick", app: null, name: null, method: null, prefix: null, stage: "", pct: 0, msg: "", error: null };
   }
   function resetSource() {
@@ -300,13 +316,14 @@
     if (mhInstall.phase === "installing") return;
     mhConfirm = null;
     const method = mhMethod;
-    // A registered prefix goes by the path it is registered with: its job is found by that.
-    const bare = (p) => p.replace(/\/+$/, "");
-    const target = prefixes.find((p) => bare(p.path) === bare(mhTarget))?.path ?? mhTarget;
     // download resolves from Adobe; windows/offline install from the scanned source.
     const source = method === "download" ? null : mhSource.trim();
-    mhInstall = { phase: "installing", app: app.id, name: app.name, method, prefix: target, stage: "starting", pct: 0, msg: "", error: null };
+    mhInstall = { phase: "installing", app: app.id, name: app.name, method, prefix: mhTarget, stage: "starting", pct: 0, msg: "", error: null };
     try {
+      // The path the Prefixes tab knows the folder by, also when it was typed as "~/..." or through
+      // a link: the install's job is found by it.
+      const target = await installTarget(mhTarget);
+      mhInstall.prefix = target;
       const r = await runWizardInstall({
         app: app.id, name: app.name, method, prefix: target, source, speechPacks, allowUnverified,
         onEvent: (ev) => {
@@ -360,13 +377,13 @@
   // After a first setup from a downloaded AppImage: setup put Collider in its own folder and the app menu,
   // so the downloaded copy can go.
   let downloadedCopy = $state(null);
-  // `neutron update` succeeds even when it skips a prefix with an app running in it; its
-  // `prefixes` step then names the skipped prefixes in `detail`.
-  const updatePrefixesNote = $derived(
-    nrun.result?.steps?.find((st) => st.step === "prefixes")?.detail ?? null);
   let confirmUninstall = $state(false);
   let uninstallPrefixes = $state(false);
+  let uninstallPlan = $state(null);     // what it would touch ({ prefixes }) or { error }; null while asking
+  let uninstalling = $state(false);
   let uninstalled = $state(null);       // the uninstall result, once it has run
+  let uninstallError = $state(null);
+  let prefError = $state(null);         // a setting or icon import that failed, shown on the Preferences page
 
   async function loadVersions() {
     try { vers = await versions(); } catch (_) { vers = { cli: null }; }
@@ -377,8 +394,9 @@
   // (the CLI's `prereqs` plan, shown with its command); setup installs them through the password dialog.
   async function runNeutron(kind, installPrereqs = false) {
     nrun = { phase: "running", kind, stage: "starting", msg: "", error: null, result: null, prereqs: null };
+    const before = vers?.cli;
     try {
-      const result = await neutronSetup(kind === "update", (ev) => {
+      const onEvent = (ev) => {
         if (ev.event === "progress") {
           if (ev.stage) nrun.stage = ev.stage;
           if (ev.msg) nrun.msg = ev.msg;
@@ -387,7 +405,10 @@
         } else if (ev.ok === false && ev.prereqs?.missing?.length) {
           nrun.prereqs = ev.prereqs;
         }
-      }, installPrereqs);
+      };
+      let result = await neutronSetup(kind === "update", onEvent, installPrereqs);
+      // The runtime needed a newer Neutron, and this update has just installed it: once more, now with that one.
+      if (kind === "update" && shouldUpdateAgain(result, before)) result = await neutronSetup(true, onEvent);
       nrun = { ...nrun, phase: "done", result };
       if (kind === "setup") {
         const installed = result?.steps?.find((st) => st.step === "collider")?.path;
@@ -402,11 +423,29 @@
     }
   }
 
+  // The dialog names every prefix Neutron knows, also ones that are not in Collider's list, before the user
+  // decides about them.
+  async function askUninstall() {
+    confirmUninstall = true; uninstallPrefixes = false; uninstallPlan = null; uninstallError = null; uninstalled = null;
+    try { uninstallPlan = await neutronUninstallPlan(); }
+    catch (e) { uninstallPlan = { error: String(e) }; }
+  }
+
   async function runUninstall() {
-    confirmUninstall = false;
-    try { uninstalled = await neutronUninstall(uninstallPrefixes); }
-    catch (e) { error = String(e); }
+    const trash = uninstallPrefixes ? uninstallPlan?.prefixes ?? [] : [];
+    confirmUninstall = false; uninstalling = true;
+    try { uninstalled = await neutronUninstall(trash); }
+    catch (e) { uninstallError = String(e); }
+    uninstalling = false;
     await loadVersions();
+    if (!trash.length) return;
+    // Prefixes went to the trash, also when it stopped partway: leave the ones that are gone.
+    await loadPrefixes();
+    try {
+      const wp = await workingPrefix();
+      setPrefix(wp.prefix, wp.valid);
+    } catch (_) {}
+    if (prefixValid) await refresh(); else loadProgramsTarget();
   }
 
   // --- Appearance / decoration theme ---
@@ -494,13 +533,13 @@
       dir = await chooseFolder(t("Choose a folder with close / min / max / restore icons"));
     } catch (_) { return; }
     if (!dir) return;
-    importing = true;
+    importing = true; prefError = null;
     try {
       await importIconSet(dir);
       iconSets = await getIconSets();          // now includes "custom"
       settings.button_icon_set = "custom";
       await saveSettings();
-    } catch (e) { error = String(e); }
+    } catch (e) { prefError = String(e); }
     importing = false;
   }
   // Title-bar + menu text-on-bg contrast warnings (WCAG-ish; < 4.5 is low).
@@ -525,7 +564,7 @@
       prefix = wp.prefix;
       prefixValid = wp.valid;
       defaultNewPrefix = wp.default_new ?? "";
-      if (!mhTarget) mhTarget = defaultNewPrefix;
+      resetTarget();
       await loadPrefixes();
       if (!wp.valid) loadProgramsTarget();
     } catch (e) {
@@ -592,7 +631,7 @@
     }
     const rows = req.kind === "all" ? req.rows
       : [req.row, ...(req.related ?? []).filter((r) => a.apps.includes(r.id))];
-    runUpdate({ prefix: req.prefix, apps: a.apps, to: a.to, allowUnverified: a.allowUnverified,
+    runUpdate({ prefix: req.prefix, apps: a.apps, to: a.to, runs: a.runs, allowUnverified: a.allowUnverified,
                 noSnapshot: settings.adobe_update_snapshot === false,
                 labels: targetLabels(rows, req.kind === "unverified" ? req.target : null) });
   }
@@ -614,7 +653,10 @@
     const row = act.id ? upd.prefixes[p]?.apps?.find((a) => a.id === act.id) : null;
     openUpdate(p, act.kind, row);
   }
-  function openUpdates() { view = "mudhut"; mhMethod = "updates"; mhConfirm = null; resetSource(); }
+  function openUpdates() {
+    view = "mudhut"; mhMethod = "updates"; mhConfirm = null; resetSource();
+    if (mhInstall.phase === "pick") resetTarget();
+  }
 
   // "Last checked Oct 16, 2:02 PM".
   function when(iso) {
@@ -726,11 +768,13 @@
   // Register `dir` and, if nothing was selected, start using it. Used by the first-run panel,
   // the Prefixes tab, and after a Mud Hut install — which can land a prefix somewhere other
   // than the default, a pointer that used to be held in memory only and lost on restart.
+  // Resolves with its path as registered, or nothing when it was refused (the message is shown).
   async function adoptPrefix(dir, name = null) {
     prefixMsg = null; error = null;
     try {
-      await addPrefix(dir, name);
-      await useprefix(dir);
+      const at = await addPrefix(dir, name);
+      await useprefix(at);
+      return at;
     } catch (e) { prefixMsg = String(e); error = String(e); }
   }
 
@@ -779,7 +823,7 @@
       await loadPrefixes();
       const wp = await workingPrefix();
       setPrefix(wp.prefix, wp.valid);
-      if (prefixValid) await refresh(); else { info = null; health = null; loadProgramsTarget(); }
+      if (prefixValid) await refresh(); else loadProgramsTarget();
       return r;
     } catch (e) { prefixMsg = String(e); }
     finally { trashing = null; }
@@ -797,8 +841,8 @@
   // screen at once: a card of the old prefix's app under the new prefix's path would take up, and
   // could force quit, the app open in the old prefix.
   function setPrefix(path, valid) {
-    if (path !== prefix) {
-      refreshRun++;   // an answer still on its way is about the old prefix
+    if (path !== prefix || !valid) {
+      refreshRun++;   // an answer still on its way is about the old prefix, or one that is gone
       refreshing = false;
       apps = []; programs = []; dotnet48 = false;
       info = null; health = null;
@@ -859,7 +903,7 @@
   }
 
   async function openPreferences() {
-    view = "preferences";
+    view = "preferences"; prefError = null;
     loadVersions();
     try { detectedScale = await detectScale(); } catch (_) { detectedScale = null; }
     try { themePresets = await getThemePresets(); } catch (_) { themePresets = []; }
@@ -883,7 +927,8 @@
     try {
       const { prefixes: _registry, selected_prefix: _selected, ...prefs } = settings;
       await setSettings(prefs);
-    } catch (e) { error = String(e); }
+      prefError = null;
+    } catch (e) { prefError = String(e); }
   }
 
   // Language comes from Collider's settings (config.json → language). null/empty follows the
@@ -1550,6 +1595,26 @@
              the same as on Windows. -->
         <section class="mudhut">
           <button class="link-back" onclick={backToMethods}>{$tr('← Back to install options')}</button>
+          <!-- The registered prefixes, and "New prefix…" with its folder as an explicit choice. -->
+          {#snippet installInto()}
+            {@const known = prefixes.filter((p) => p.valid)}
+            {@const picked = !mhNew && known.some((p) => p.path === mhTarget)}
+            <div class="mh-target">
+              <label for="mh-into">{$tr('Install into')}</label>
+              {#if known.length}
+                <select id="mh-into" class="scale-select" value={picked ? mhTarget : ""}
+                        onchange={(e) => pickTarget(e.currentTarget.value)}>
+                  {#each known as p (p.path)}
+                    <option value={p.path}>{p.name} · {p.path}</option>
+                  {/each}
+                  <option value="">{$tr('New prefix…')}</option>
+                </select>
+              {/if}
+              {#if !picked}
+                <input bind:value={mhTarget} spellcheck="false" aria-label={$tr('Install into')} />
+              {/if}
+            </div>
+          {/snippet}
           {#if mhInstall.phase === "installing"}
             <div class="signin-card">
               <div class="signin-h">{$tr("Installing {name}…", { name: mhInstall.name })}</div>
@@ -1618,10 +1683,7 @@
             <div class="signin-card">
               <div class="signin-h">{$tr('Choose an app to install')}</div>
               <div class="signin-d">{$tr('Genuine Adobe files download straight from Adobe — no sign-in needed to install. You sign in inside the app, the same as on Windows.')}</div>
-              <div class="mh-target">
-                <label>{$tr('Install into')}</label>
-                <input bind:value={mhTarget} spellcheck="false" />
-              </div>
+              {@render installInto()}
               <div class="mh-applist">
                 {#each mhCatalog as a}
                   <button class="mh-app" onclick={() => pickInstall(a)}>
@@ -1679,10 +1741,7 @@
                       : $tr("That folder is an offline package, not a Windows install — go back and pick “Install from an offline package”.")}
                   </div>
                 {:else}
-                  <div class="mh-target">
-                    <label>{$tr('Install into')}</label>
-                    <input bind:value={mhTarget} spellcheck="false" />
-                  </div>
+                  {@render installInto()}
                   <div class="mh-applist">
                     {#each mhScan.apps as a}
                       {#if a.present}
@@ -1725,6 +1784,10 @@
         <div class="subtitle">{$tr('Collider settings')}{settingsDir ? $tr(' · stored in {dir}', { dir: settingsDir }) : ""}</div>
       </div>
     </header>
+    <!-- Above the scrolling part: it is seen wherever the user is on the page. -->
+    {#if prefError}
+      <div class="banner err">{prefError}</div>
+    {/if}
     <div class="scroll">
       <section class="prefs">
         <div class="pref-group">
@@ -1889,37 +1952,50 @@
           {#if nrun.phase === "running" && nrun.kind === "update"}
             <div class="pref-desc">{$tr('Updating')} · {nrun.stage} {nrun.msg}</div>
           {:else if nrun.phase === "done" && nrun.kind === "update"}
-            {#if updatePrefixesNote}
-              <div class="pref-desc warn">{$tr('Update finished. Prefixes:')} {updatePrefixesNote}</div>
-            {:else}
-              <div class="pref-desc">{$tr('Up to date. Prefixes were moved to the newest runtime.')}</div>
-            {/if}
+            {#each updateSummary(nrun.result, $tr) as line}
+              <div class="pref-desc" class:warn={line.warn}>{line.text}</div>
+            {/each}
           {:else if nrun.phase === "error" && nrun.kind === "update"}
             <div class="pref-desc warn">⚠ {nrun.error}</div>
           {/if}
-          {#if uninstalled}
-            <div class="pref-desc">{$tr('Neutron was uninstalled ({n} items removed).', { n: uninstalled.removed })}
-              {#if uninstalled.prefixes_not_removed?.length} {$tr('Your prefixes were kept.')}{/if}</div>
+          {#if uninstalling}
+            <div class="pref-desc">{$tr('Uninstalling Neutron…')}</div>
+          {:else if uninstallError}
+            <div class="pref-desc warn">⚠ {uninstallError}</div>
+          {:else if uninstalled}
+            {#each uninstallSummary(uninstalled, $tr) as line}
+              <div class="pref-desc" class:warn={line.warn} style="overflow-wrap:anywhere;">{line.text}</div>
+            {/each}
           {/if}
           <div class="pref-row">
             <!-- "Update Neutron", not "Update": Adobe app updates have their own buttons. The two
                  never run together here (Neutron's update re-provisions prefixes); Mud Hut's prefix
                  lock is what keeps them apart for real. -->
             <button class="ghost-btn" onclick={() => runNeutron("update")}
-                    disabled={!vers?.cli || nrun.phase === "running" || anyJob()}
+                    disabled={!vers?.cli || nrun.phase === "running" || uninstalling || anyJob()}
                     title={anyJob() ? $tr("Wait for the Adobe app update to finish.") : ""}>
               {nrun.phase === "running" && nrun.kind === "update" ? $tr("Updating…") : $tr("Update Neutron")}
             </button>
-            <button class="ghost-btn" onclick={() => { confirmUninstall = true; uninstallPrefixes = false; }}
-                    disabled={!vers?.cli || nrun.phase === "running"}>{$tr('Uninstall…')}</button>
+            <button class="ghost-btn" onclick={askUninstall}
+                    disabled={!vers?.cli || nrun.phase === "running" || uninstalling}>{$tr('Uninstall…')}</button>
           </div>
           {#if confirmUninstall}
             <div class="confirm">
               <div>{$tr("This removes Neutron's runtime, downloads, logs, menu entries and icons, file associations, the KWin script and rule, the neutron command, Mud Hut, and Collider itself with its settings. ntsync stays on.")}</div>
-              <label class="radio">
-                <input type="checkbox" bind:checked={uninstallPrefixes} />
-                {$tr('Also delete my prefixes (the Adobe apps and their settings)')}
-              </label>
+              {#if !uninstallPlan}
+                <div class="muted">{$tr("Looking for Neutron's prefixes…")}</div>
+              {:else if uninstallPlan.error}
+                <div class="pref-desc warn" style="margin:0;">⚠ {uninstallPlan.error}</div>
+              {:else if uninstallPlan.prefixes.length}
+                <label class="radio">
+                  <input type="checkbox" bind:checked={uninstallPrefixes} />
+                  {$tr('Also move my prefixes to the trash (the Adobe apps and their settings)')}
+                </label>
+                <div class="muted">{$tr("These are all of Neutron's prefixes, also any that are not in Collider's list. You can restore them from your file manager's Trash until you empty it.")}</div>
+                <ul class="sel" style="margin:0; padding-left:18px;">
+                  {#each uninstallPlan.prefixes as p}<li>{p}</li>{/each}
+                </ul>
+              {/if}
               <div class="pref-row">
                 <button class="ghost-btn danger" onclick={runUninstall}>{$tr('Uninstall')}</button>
                 <button class="ghost-btn" onclick={() => (confirmUninstall = false)}>{$tr('Cancel')}</button>
@@ -2156,6 +2232,7 @@
     transition: width 0.3s ease; }
   .mh-target { display: flex; flex-direction: column; gap: 5px; width: 100%; text-align: left; }
   .mh-target label { font-size: 11px; color: rgba(255,255,255,0.5); }
+  .mh-target select { width: 100%; box-sizing: border-box; }
   .mh-target input { width: 100%; box-sizing: border-box; padding: 7px 10px; border-radius: 8px;
     border: 1px solid rgba(255,255,255,0.1); background: rgba(0,0,0,0.25); color: #cfcfd4; font-size: 12px; }
   /* windows / offline — source picker row + apps-not-in-source rows */

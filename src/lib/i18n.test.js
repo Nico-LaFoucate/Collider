@@ -37,7 +37,7 @@ const DYNAMIC_KEYS = [
   "title bar", "menu bar", "dialogs", "Restore", "Maximize",
   // updates-logic.js STAGE_KEYS / dynamic labels
   "Starting", "Checking", "Downloading", "Backing up", "Installing", "Setting up",
-  "Checking the result", "Waiting for apps to close", "Putting the backup back",
+  "Checking the result", "Waiting for apps to close", "Putting the backup back", "Removing the previous version",
   "install", "update", "Updating",
   "Speech-to-text languages (about 14.5 GB)",
   "They turn speech into text for captions. Creative Cloud doesn't install them by default either.",

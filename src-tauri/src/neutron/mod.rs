@@ -557,11 +557,40 @@ fn sha256_of(path: &std::path::Path) -> Option<String> {
     String::from_utf8_lossy(&o.stdout).split_whitespace().next().map(str::to_string)
 }
 
-/// `neutron uninstall --yes [--delete-prefixes]`. The confirmation is Collider's dialog.
-pub fn uninstall(delete_prefixes: bool) -> anyhow::Result<Value> {
-    let mut args = vec!["uninstall", "--yes"];
-    if delete_prefixes { args.push("--delete-prefixes"); }
-    run_json(&args)
+/// What `neutron uninstall` would touch: the CLI answers `uninstall` without `--yes` with its plan
+/// (and removes nothing). `prefixes` is every prefix Neutron knows, also the ones that are not in
+/// Collider's own list, so the dialog can name each one.
+pub fn uninstall_plan() -> anyhow::Result<Value> {
+    let o = clean_command().args(["--json", "uninstall"]).output()
+        .context("failed to spawn `neutron`")?;
+    let v: Value = serde_json::from_slice(&o.stdout).context("neutron uninstall gave no plan")?;
+    if v.get("prefixes").is_some_and(Value::is_array) {
+        return Ok(v);
+    }
+    Err(anyhow!("{}", v.get("reason").and_then(|r| r.as_str()).unwrap_or("neutron uninstall gave no plan")))
+}
+
+/// Move `prefixes` (the ones the dialog listed) to the trash with `neutron prefix remove`, then
+/// `neutron uninstall --yes`. Never `--delete-prefixes`, which erases them for good. A prefix that
+/// cannot be moved (an app is open in it) stops everything before Neutron itself is touched.
+/// `on_trashed` is told each prefix as it goes. The result is the CLI's plus `prefixes_trashed`;
+/// `ok:false` with `failed` when some files stayed.
+pub fn uninstall(prefixes: &[String], mut on_trashed: impl FnMut(&str)) -> anyhow::Result<Value> {
+    let mut trashed: Vec<&str> = Vec::new();
+    let stopped = |e: anyhow::Error, trashed: &[&str]| {
+        let why = e.downcast_ref::<NeutronError>().map(|n| n.reason.clone()).unwrap_or_else(|| e.to_string());
+        let moved = if trashed.is_empty() { String::new() } else { format!(" Already in the trash: {}.", trashed.join(", ")) };
+        anyhow!("Neutron was not uninstalled: {why}{}{moved}", if why.ends_with('.') { "" } else { "." })
+    };
+    for p in prefixes {
+        run_json(&["prefix", "remove", p])
+            .map_err(|e| stopped(needs_prefix_commands(e, "remove"), &trashed))?;
+        trashed.push(p);
+        on_trashed(p);
+    }
+    let mut r = run_json_status(&["uninstall", "--yes"]).map_err(|e| stopped(e, &trashed))?;
+    r["prefixes_trashed"] = serde_json::json!(trashed);
+    Ok(r)
 }
 
 /// Every piece's version (`neutron --version`), for Preferences and bug reports.
@@ -757,6 +786,58 @@ pub(crate) mod tests {
         assert!(e.to_string().contains("needs a newer Neutron"), "{e}");
         let e = needs_prefix_commands(anyhow!("refused: Photoshop is open"), "remove");
         assert_eq!(e.to_string(), "refused: Photoshop is open");
+    }
+
+    /// A fake `neutron` that answers like the CLI: `uninstall` without --yes is refused with the plan,
+    /// `prefix remove /p/open` is refused, everything else works.
+    fn fake_uninstaller(uninstalled: &str) -> FakeNeutron {
+        FakeNeutron::new(&format!(r#"case "$*" in
+"--json uninstall") echo '{{"ok":false,"reason":"pass --yes to uninstall","remove":["/x"],"prefixes":["/p/A","/p/B"]}}'; exit 1 ;;
+"--json prefix remove /p/open") echo '{{"ok":false,"reason":"close what is open in this prefix first: Photoshop.exe"}}'; exit 3 ;;
+"--json prefix remove "*) echo '{{"ok":true}}' ;;
+"--json uninstall --yes") {uninstalled} ;;
+*) exit 9 ;;
+esac"#))
+    }
+
+    /// Every prefix the CLI knows is in the plan, whatever Collider's own list holds, and asking
+    /// removes nothing.
+    #[test]
+    fn the_uninstall_plan_lists_every_prefix_the_cli_knows() {
+        let cli = fake_uninstaller("exit 9");
+        assert_eq!(uninstall_plan().unwrap()["prefixes"], serde_json::json!(["/p/A", "/p/B"]));
+        assert_eq!(cli.calls(), ["--json uninstall"]);
+        // Mud Hut is working: a refusal without a plan is its reason.
+        drop(cli);
+        let _cli = FakeNeutron::new(r#"echo '{"ok":false,"reason":"Mud Hut is working in /p/A."}'; exit 3"#);
+        assert_eq!(uninstall_plan().unwrap_err().to_string(), "Mud Hut is working in /p/A.");
+    }
+
+    #[test]
+    fn uninstall_moves_the_shown_prefixes_to_the_trash_and_never_deletes_them() {
+        let cli = fake_uninstaller(r#"echo '{"ok":true,"removed":7,"failed":[],"prefixes_not_removed":[]}'"#);
+        let mut gone = Vec::new();
+        let r = uninstall(&["/p/A".into(), "/p/B".into()], |p| gone.push(p.to_string())).unwrap();
+        assert_eq!(cli.calls(), ["--json prefix remove /p/A", "--json prefix remove /p/B", "--json uninstall --yes"]);
+        assert_eq!(gone, ["/p/A", "/p/B"]);
+        assert_eq!(r["prefixes_trashed"], serde_json::json!(["/p/A", "/p/B"]));
+    }
+
+    #[test]
+    fn a_prefix_that_cannot_be_moved_stops_the_uninstall_before_anything_else_goes() {
+        let cli = fake_uninstaller("exit 9");
+        let e = uninstall(&["/p/A".into(), "/p/open".into(), "/p/B".into()], |_| {}).unwrap_err().to_string();
+        assert_eq!(cli.calls(), ["--json prefix remove /p/A", "--json prefix remove /p/open"]);
+        assert!(e.contains("not uninstalled") && e.contains("Photoshop.exe"), "{e}");
+        assert!(e.contains("/p/A") && !e.contains("/p/B"), "names what already is in the trash: {e}");
+    }
+
+    #[test]
+    fn an_uninstall_that_left_files_returns_them() {
+        let cli = fake_uninstaller(r#"echo '{"ok":false,"removed":6,"failed":["/x: Permission denied"]}'; exit 1"#);
+        let r = uninstall(&[], |_| {}).expect("a partly finished uninstall is an answer, not a failure");
+        assert_eq!(r["failed"][0], "/x: Permission denied");
+        assert_eq!(cli.calls(), ["--json uninstall --yes"]);
     }
 
     #[test]

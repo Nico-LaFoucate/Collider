@@ -107,7 +107,7 @@ export function nameIn(pstate, id) {
 const STAGE_KEYS = {
   starting: "Starting", preflight: "Checking", download: "Downloading", snapshot: "Backing up",
   apply: "Installing", provision: "Setting up", verify: "Checking the result", waiting: "Waiting for apps to close",
-  rollback: "Putting the backup back",
+  rollback: "Putting the backup back", remove: "Removing the previous version",
 };
 export const stageLabel = (s, t = defaultTranslate) => (s ? (STAGE_KEYS[s] ? t(STAGE_KEYS[s]) : s) : null);
 
@@ -550,19 +550,28 @@ export function dialogModel(req, { prefixName, snapshot = true, appsRunning = []
   return m;
 }
 
-/** What to run when the user confirms the dialog. `choices` = { optionKey: bool }.
- *  -> { op: "update", apps, to, allowUnverified } | { op: "install", app, version, removePrevious, speechPacks } */
-export function dialogAction(req, choices = {}) {
+/** What to run when the user confirms the dialog. `choices` = { optionKey: bool }; `installed` = Mud
+ *  Hut's rows for the prefix, to tell another installed year of an app from the one confirmed.
+ *  -> { op: "update", apps, to, allowUnverified, runs? } | { op: "install", app, version, removePrevious: "26.3.0.12" | null, speechPacks } */
+export function dialogAction(req, choices = {}, installed = []) {
   const row = req.row;
+  // `mudhut update APP` updates every installed year of the app, and `--to` (which picks one) names one
+  // app's build. So when an app has a year the user did not confirm, `runs` has one entry per
+  // confirmed install, each with its build; otherwise one run takes them all.
+  const otherYear = (rows) => rows.some((r) => installed.filter((x) => x?.id === r.id).length > rows.filter((x) => x.id === r.id).length);
+  const update = (rows) => ({
+    op: "update", apps: [...new Set(rows.map((r) => r.id))], to: rows.length === 1 ? rows[0].update?.to ?? null : null, allowUnverified: false,
+    ...(rows.length > 1 && otherYear(rows) ? { runs: rows.map((r) => ({ app: r.id, to: r.update?.to ?? null })) } : {}),
+  });
   if (req.kind === "update") {
-    const also = (req.related ?? []).filter((r) => choices[`also:${r.id}`]).map((r) => r.id);
-    const apps = [row.id, ...also];
-    // `--to` pins the build the user saw; it names one app's build, so only for one app.
-    return { op: "update", apps, to: apps.length === 1 ? row.update?.to ?? null : null, allowUnverified: false };
+    return update([row, ...(req.related ?? []).filter((r) => choices[`also:${r.id}`])]);
   }
-  if (req.kind === "all") return { op: "update", apps: [...new Set((req.rows ?? []).map((r) => r.id))], to: null, allowUnverified: false };
+  if (req.kind === "all") return update(req.rows ?? []);
   if (req.kind === "unverified") return { op: "update", apps: [row.id], to: req.target?.to ?? null, allowUnverified: true };
-  if (req.kind === "finish") return { op: "update", apps: [row.id], to: null, allowUnverified: false };
+  if (req.kind === "finish") {
+    // With no newer build listed, its own version still names the year to finish.
+    return { op: "update", apps: [row.id], to: otherYear([row]) ? row.update?.to ?? row.installed?.version ?? null : null, allowUnverified: false };
+  }
   if (req.kind === "yearly") {
     const nm = row.new_major;
     // `--version` takes the MAJOR number (Photoshop 2027 is 28), never the year: Mud Hut's own
@@ -573,7 +582,9 @@ export function dialogAction(req, choices = {}) {
     // newest build of that version, the one the dialog named.
     return { op: "install", app: row.id, version: major === null || major === undefined ? null : String(major),
              label: `${row.name} ${nm?.label ?? nm?.year}`, allowUnverified: nm?.verified !== true,
-             removePrevious: !!choices.removePrevious, speechPacks: !!choices.speechPacks };
+             // The version the option named, so an even older one the user keeps is left alone.
+             removePrevious: choices.removePrevious ? row.installed?.version ?? String(row.installed?.year) : null,
+             speechPacks: !!choices.speechPacks };
   }
   return null;
 }

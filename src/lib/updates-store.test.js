@@ -215,10 +215,10 @@ test("yearly install: an install job, version and choices passed, outcome instal
                                           return { event: "result", ok: true, version: "27.0.0.40",
                                                    removed_previous: [{ version: "26.3.0.12", removed: true }] }; };
   await store.runYearlyInstall({ prefix: P, app: "premiere", name: "Premiere Pro", version: "27", label: "Premiere Pro 2027",
-                                 allowUnverified: true, removePrevious: true, speechPacks: false });
+                                 allowUnverified: true, removePrevious: "26.3.0.12", speechPacks: false });
   const args = fake.calls.find((c) => c[0] === "install")[1];
   assert.deepEqual([args.app, args.method, args.prefix, args.version, args.allowUnverified, args.removePrevious, args.speechPacks],
-                   ["premiere", "download", P, "27", true, true, false]);
+                   ["premiere", "download", P, "27", true, "26.3.0.12", false]);
   assert.deepEqual(store.outcomeFor(P, "premiere", { id: "premiere", installed: { version: "27.0.0.40" } }),
                    { state: "installed", label: "Premiere Pro 2027", message: "Removed Premiere Pro 26.3.0.12.", warn: false });
 });
@@ -259,6 +259,28 @@ test("a run for one year (--to) is about that year only, and leaves the other ye
   await store.runUpdate({ prefix: P, apps: ["audition"], to: "26.2.0.9" });
   assert.equal(store.outcomeFor(P, "audition", y26()).state, "refused", "the refusal is about the 2026 run");
   assert.equal(store.outcomeFor(P, "audition", y25()).state, "updated", "2025's earlier result stays");
+});
+
+test("confirmed builds run one after another as one job, each with its own --to and result", async () => {
+  fake.check = () => result([pobj(P, [y25(), y26(), row("mediaencoder", "Media Encoder")])]);
+  await store.check([P]);
+  const jobs = [];
+  fake.update = async ({ apps, to, onEvent }) => {
+    jobs.push([[...upd.jobs[P].apps], upd.jobs[P].later]);
+    if (apps[0] === "audition") throw new Error("Mud Hut stopped.");
+    onEvent({ event: "app_result", app: apps[0], ok: true, from: "26.3.0.12", to });
+    return { event: "result", ok: true, prefix: P, apps: [] };
+  };
+  await store.runUpdate({ prefix: P, apps: ["audition", "mediaencoder"], noSnapshot: true,
+                          runs: [{ app: "audition", to: "26.2.0.9" }, { app: "mediaencoder", to: "26.5.2.3" }] });
+  const calls = fake.calls.filter((c) => c[0] === "update").map((c) => [c[1].apps, c[1].to, c[1].noSnapshot]);
+  assert.deepEqual(calls, [[["audition"], "26.2.0.9", true], [["mediaencoder"], "26.5.2.3", true]]);
+  assert.deepEqual(jobs, [[["audition", "mediaencoder"], 1], [["audition", "mediaencoder"], 0]], "one job for the whole confirmation");
+  assert.equal(store.outcomeFor(P, "audition", y26()).state, "failed", "a failed app does not stop the next one");
+  assert.equal(store.outcomeFor(P, "audition", y25()), undefined, "2025 was not part of it");
+  assert.equal(store.outcomeFor(P, "mediaencoder", store.rowFor(P, "mediaencoder")).state, "updated");
+  assert.equal(store.anyJob(), false);
+  assert.equal(fake.calls.filter((c) => c[0] === "check").length, 2, "the prefix is re-read once, at the end");
 });
 
 test("a yearly install: success shows on the new year's row only; a failure shows on the app", async () => {

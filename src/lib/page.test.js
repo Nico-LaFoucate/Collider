@@ -22,6 +22,7 @@ async function start(expose, on = {}) {
     discoverPrefixes: () => ({ found: [] }), selectPrefix: (p) => { selected = p; }, fontsCheck: () => ({ status: "good" }),
     prefixInfo: (p) => ({ valid: true, wineprefix: p }), doctor: () => ({ checks: [] }),
     listApps: () => ({ apps: [photoshop()], programs: [] }),
+    addPrefix: (p) => p, installTarget: (p) => p,
     checkAdobeUpdates: (prefixes) => ({ prefixes: prefixes.map((prefix) => ({ prefix, ok: true, apps: [] })) }),
     ...on,
   };
@@ -108,13 +109,41 @@ test("an old prefix's failed answer says nothing about the new one", async () =>
   assert.equal(c.info.wineprefix, B);
 });
 
+test("prefixes that went to the trash with an uninstall take their cards with them", async () => {
+  const { c } = await start(["prefix", "prefixValid", "apps", "askUninstall", "runUninstall", "uninstallPrefixes", "busyJobs"], {
+    neutronUninstallPlan: () => ({ prefixes: [A] }),
+  });
+  await c.askUninstall();
+  c.uninstallPrefixes = true;
+  const run = deferred(), list = deferred();
+  fake.on.neutronUninstall = () => run.promise;
+  const done = c.runUninstall();
+  assert.match(c.busyJobs()[0], /being uninstalled/);
+  // It stopped after A: B is the prefix in use now, and its apps are still being read.
+  fake.on.workingPrefix = () => ({ prefix: B, valid: true });
+  fake.on.listApps = () => list.promise;
+  run.reject(new Error("Photoshop is open"));
+  await settle();
+  assert.deepEqual([c.prefix, c.apps.length], [B, 0], "no card of A under B");
+  list.resolve({ apps: [photoshop({ pid: 9 })], programs: [] });
+  await done;
+  assert.equal(c.apps[0].pid, 9);
+  // None is left, and the default folder has the same path as the one that is gone.
+  fake.on.neutronUninstall = () => ({ ok: true, removed: 1, prefixes_trashed: [B] });
+  fake.on.workingPrefix = () => ({ prefix: B, valid: false });
+  await c.askUninstall();
+  c.uninstallPrefixes = true;
+  await c.runUninstall();
+  assert.deepEqual([c.prefixValid, c.apps.length], [false, 0]);
+});
+
 const MH = ["view", "mhMethod", "mhInstall", "mhTarget", "openMudHut", "backToMethods", "openUpdates", "startInstall",
             "resetInstall", "openApps", "busyJobs", "prefixActive", "lockFor"];
 
 test("a Mud Hut install stays in view, guarded and locked until it ends, and its failure is shown", async () => {
   const install = deferred();
-  const { c, close } = await start(MH, { installApp: () => install.promise });
-  c.openMudHut(); c.mhMethod = "offline"; c.mhTarget = `${B}/`;
+  const { c, close } = await start(MH, { installApp: () => install.promise, installTarget: () => B });
+  c.openMudHut(); c.mhMethod = "offline"; c.mhTarget = "~/Neutron-Prefixes/Adobe 2026";
   const done = c.startInstall({ id: "premiere", name: "Premiere Pro" });
   await settle();
   // The prefix is in use, by the path the Prefixes tab knows it by.
@@ -154,6 +183,39 @@ test("an install is reported for the prefix and app it was started with", async 
   await done; await settle();
   assert.deepEqual([c.mhInstall.phase, c.mhInstall.name, c.mhInstall.prefix], ["done", "Premiere Pro", B]);
   assert.deepEqual(named("addPrefix").map((x) => x[1]), [B]);
+});
+
+test("a folder that cannot be installed into is refused before anything starts", async () => {
+  const { c } = await start(MH, { installTarget: () => { throw "Enter the full path of the folder."; } });
+  c.openMudHut(); c.mhMethod = "download"; c.mhTarget = "rel/x";
+  await c.startInstall({ id: "premiere", name: "Premiere Pro" });
+  assert.deepEqual([c.mhInstall.phase, c.mhInstall.error], ["error", "Enter the full path of the folder."]);
+  assert.equal(named("installApp").length, 0);
+  assert.deepEqual(upd.jobs, {});
+  c.resetInstall();
+  assert.equal(c.mhTarget, "rel/x", "still there to correct");
+});
+
+test("\"Install into\" starts from the prefix in use, also after an install", async () => {
+  const { c } = await start([...MH, "mhNew", "pickTarget", "useprefix"], { installApp: () => ({ ok: true }) });
+  await c.useprefix(B);
+  c.openMudHut();
+  assert.equal(c.mhTarget, B);
+  await c.useprefix(A);
+  c.openMudHut();
+  assert.equal(c.mhTarget, A);
+  c.mhMethod = "download"; c.pickTarget("");
+  const fresh = c.mhTarget;
+  assert.ok(![A, B].includes(fresh));
+  await c.startInstall({ id: "premiere", name: "Premiere Pro" });
+  c.resetInstall();                                   // Install another
+  assert.deepEqual([c.mhTarget, c.mhNew], [fresh, false], "the prefix just made is the one in use");
+  await c.startInstall({ id: "photoshop", name: "Photoshop" });
+  await c.useprefix(B);
+  c.openMudHut();
+  assert.equal(c.mhInstall.phase, "done");
+  c.resetInstall();
+  assert.equal(c.mhTarget, B, "the prefix was switched before Install another");
 });
 
 test("an install waits for the update running in its prefix", async () => {
