@@ -459,6 +459,7 @@ export default {
   "Reset to Dark": "重置为深色",
   "restart the app to see changes": "重启应用以查看更改",
   "The Neutron CLI is not installed. Use": "Neutron CLI 尚未安装。请使用",
+  "The newest runtime was not installed.": "最新的运行时没有安装。",
   "This removes Neutron's runtime, downloads, logs, menu entries and icons, file associations, the KWin script and rule, the neutron command, Mud Hut, and Collider itself with its settings. ntsync stays on.": "这会删除 Neutron 的运行时、下载缓存、日志、菜单项与图标、文件关联、KWin 脚本与规则、neutron 命令、Mud Hut，以及 Collider 本身和它的设置。ntsync 会保留。",
   "Uninstall…": "卸载…",
   "Up to date. Prefixes were moved to the newest runtime.": "已是最新。前缀已迁移到最新的运行时。",

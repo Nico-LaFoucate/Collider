@@ -9,6 +9,7 @@
            programsPrefixTarget, createProgramsPrefix, openPrefixTool, trashPrefix } from "$lib/api.js";
   import AppCard from "$lib/AppCard.svelte";
   import { versionChoice, untestedOnlyChoice, mudHutTarget, newPrefixPath, UNTESTED_HELP } from "$lib/install-choice.js";
+  import { updateSummary, shouldUpdateAgain } from "$lib/neutron-logic.js";
   import UpdateDialog from "$lib/UpdateDialog.svelte";
   import ReportDialog from "$lib/ReportDialog.svelte";
   import PluginsPanel from "$lib/PluginsPanel.svelte";
@@ -347,10 +348,6 @@
   // After a first setup from a downloaded AppImage: setup put Collider in its own folder and the app menu,
   // so the downloaded copy can go.
   let downloadedCopy = $state(null);
-  // `neutron update` succeeds even when it skips a prefix with an app running in it; its
-  // `prefixes` step then names the skipped prefixes in `detail`.
-  const updatePrefixesNote = $derived(
-    nrun.result?.steps?.find((st) => st.step === "prefixes")?.detail ?? null);
   let confirmUninstall = $state(false);
   let uninstallPrefixes = $state(false);
   let uninstalled = $state(null);       // the uninstall result, once it has run
@@ -364,8 +361,9 @@
   // (the CLI's `prereqs` plan, shown with its command); setup installs them through the password dialog.
   async function runNeutron(kind, installPrereqs = false) {
     nrun = { phase: "running", kind, stage: "starting", msg: "", error: null, result: null, prereqs: null };
+    const before = vers?.cli;
     try {
-      const result = await neutronSetup(kind === "update", (ev) => {
+      const onEvent = (ev) => {
         if (ev.event === "progress") {
           if (ev.stage) nrun.stage = ev.stage;
           if (ev.msg) nrun.msg = ev.msg;
@@ -374,7 +372,10 @@
         } else if (ev.ok === false && ev.prereqs?.missing?.length) {
           nrun.prereqs = ev.prereqs;
         }
-      }, installPrereqs);
+      };
+      let result = await neutronSetup(kind === "update", onEvent, installPrereqs);
+      // The runtime needed a newer Neutron, and this update has just installed it: once more, now with that one.
+      if (kind === "update" && shouldUpdateAgain(result, before)) result = await neutronSetup(true, onEvent);
       nrun = { ...nrun, phase: "done", result };
       if (kind === "setup") {
         const installed = result?.steps?.find((st) => st.step === "collider")?.path;
@@ -1853,11 +1854,9 @@
           {#if nrun.phase === "running" && nrun.kind === "update"}
             <div class="pref-desc">{$tr('Updating')} · {nrun.stage} {nrun.msg}</div>
           {:else if nrun.phase === "done" && nrun.kind === "update"}
-            {#if updatePrefixesNote}
-              <div class="pref-desc warn">{$tr('Update finished. Prefixes:')} {updatePrefixesNote}</div>
-            {:else}
-              <div class="pref-desc">{$tr('Up to date. Prefixes were moved to the newest runtime.')}</div>
-            {/if}
+            {#each updateSummary(nrun.result, $tr) as line}
+              <div class="pref-desc" class:warn={line.warn}>{line.text}</div>
+            {/each}
           {:else if nrun.phase === "error" && nrun.kind === "update"}
             <div class="pref-desc warn">⚠ {nrun.error}</div>
           {/if}
