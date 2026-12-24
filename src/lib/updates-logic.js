@@ -551,7 +551,7 @@ export function dialogModel(req, { prefixName, snapshot = true, appsRunning = []
 }
 
 /** What to run when the user confirms the dialog. `choices` = { optionKey: bool }.
- *  -> { op: "update", apps, to, allowUnverified } | { op: "install", app, version, removePrevious, speechPacks } */
+ *  -> { op: "update", apps, to, allowUnverified } | { op: "install", app, version, removePrevious: "26.3.0.12" | null, speechPacks } */
 export function dialogAction(req, choices = {}) {
   const row = req.row;
   if (req.kind === "update") {
@@ -573,7 +573,9 @@ export function dialogAction(req, choices = {}) {
     // newest build of that version, the one the dialog named.
     return { op: "install", app: row.id, version: major === null || major === undefined ? null : String(major),
              label: `${row.name} ${nm?.label ?? nm?.year}`, allowUnverified: nm?.verified !== true,
-             removePrevious: !!choices.removePrevious, speechPacks: !!choices.speechPacks };
+             // The version the option named, so an even older one the user keeps is left alone.
+             removePrevious: choices.removePrevious ? row.installed?.version ?? String(row.installed?.year) : null,
+             speechPacks: !!choices.speechPacks };
   }
   return null;
 }

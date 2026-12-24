@@ -215,10 +215,10 @@ test("yearly install: an install job, version and choices passed, outcome instal
                                           return { event: "result", ok: true, version: "27.0.0.40",
                                                    removed_previous: [{ version: "26.3.0.12", removed: true }] }; };
   await store.runYearlyInstall({ prefix: P, app: "premiere", name: "Premiere Pro", version: "27", label: "Premiere Pro 2027",
-                                 allowUnverified: true, removePrevious: true, speechPacks: false });
+                                 allowUnverified: true, removePrevious: "26.3.0.12", speechPacks: false });
   const args = fake.calls.find((c) => c[0] === "install")[1];
   assert.deepEqual([args.app, args.method, args.prefix, args.version, args.allowUnverified, args.removePrevious, args.speechPacks],
-                   ["premiere", "download", P, "27", true, true, false]);
+                   ["premiere", "download", P, "27", true, "26.3.0.12", false]);
   assert.deepEqual(store.outcomeFor(P, "premiere", { id: "premiere", installed: { version: "27.0.0.40" } }),
                    { state: "installed", label: "Premiere Pro 2027", message: "Removed Premiere Pro 26.3.0.12.", warn: false });
 });

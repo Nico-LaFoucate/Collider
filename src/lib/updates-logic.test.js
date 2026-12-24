@@ -299,7 +299,9 @@ test("dialog actions: what runs on confirm", () => {
                    { op: "update", apps: ["premiere", "aftereffects"], to: null, allowUnverified: false });
   assert.deepEqual(dialogAction({ kind: "yearly", row }, { removePrevious: true }),
                    { op: "install", app: "premiere", version: "27", label: "Premiere Pro 2027", allowUnverified: true,
-                     removePrevious: true, speechPacks: false });
+                     removePrevious: "26.3.0.12", speechPacks: false }, "the version the dialog named, never \"every older one\"");
+  const y2025 = { ...premiere(), installed: { version: "25.6.0.5", year: 2025, managed_by: "hdpim" } };
+  assert.equal(dialogAction({ kind: "yearly", row: y2025 }, { removePrevious: true }).removePrevious, "25.6.0.5");
   // Mud Hut's own `major` wins (Photoshop 2027 is major 28, never the year).
   const ps = { ...photoshopUnverified(), new_major: { year: 2027, to: "28.0.0.50", label: "2027", major: 28, verified: true } };
   assert.equal(dialogAction({ kind: "yearly", row: ps }).version, "28");
@@ -359,7 +361,7 @@ test("the real Mud Hut output (3c6e464) renders: sizes are upper bounds, never c
   assert.ok(dialogModel({ kind: "update", row: lp }, { prefixName: "LrcRelease" }).lines.some((l) => l.includes("registers it")));
   assert.deepEqual(dialogAction({ kind: "yearly", row: lp }, {}),
                    { op: "install", app: "premiere", version: "26", label: "Premiere Pro 2026", allowUnverified: true,
-                     removePrevious: false, speechPacks: false });
+                     removePrevious: null, speechPacks: false });
   assert.equal(prefixSummary({ pstate: bad }).text, "This is not a prefix (it has no drive_c folder).");
 });
 

@@ -287,7 +287,7 @@ function reported(prefix, id, major) {
  * holds the prefix like an update does, so it is a job of the same kind on the card.
  */
 export async function runYearlyInstall({ prefix, app, name = app, version, label, allowUnverified = false,
-                                         removePrevious = false, speechPacks = false }) {
+                                         removePrevious = null, speechPacks = false }) {
   if (upd.jobs[prefix]) return null;
   const major = majorOf(String(version));   // the new year's own row shows how its install went
   clearOutcomes(prefix, app, major);

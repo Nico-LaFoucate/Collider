@@ -570,8 +570,8 @@ pub async fn check_adobe_updates(
 ///
 /// `version` installs a specific yearly version (`--version MAJOR`), `allow_unverified` follows the
 /// user's confirmation of a yearly version Neutron has not verified, `speech_packs` adds Premiere
-/// Pro's speech-to-text languages, `remove_previous` removes the previous yearly version after the
-/// new one installs. All are the user's choices in the dialog; absent means off.
+/// Pro's speech-to-text languages, `remove_previous` names the one older version to remove after
+/// the new one installs. All are the user's choices in the dialog; absent means off.
 // One argument per field the page sends: a Tauri command's parameters ARE its IPC shape.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
@@ -583,7 +583,7 @@ pub async fn install_app(
     version: Option<String>,
     allow_unverified: Option<bool>,
     speech_packs: Option<bool>,
-    remove_previous: Option<bool>,
+    remove_previous: Option<String>,
     dry_run: Option<bool>,
     on_event: tauri::ipc::Channel<Value>,
 ) -> Result<Value, String> {
@@ -591,7 +591,7 @@ pub async fn install_app(
         version,
         allow_unverified: allow_unverified.unwrap_or(false),
         speech_packs: speech_packs.unwrap_or(false),
-        remove_previous: remove_previous.unwrap_or(false),
+        remove_previous,
         dry_run: dry_run.unwrap_or(false),
     };
     tauri::async_runtime::spawn_blocking(move || {
