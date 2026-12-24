@@ -201,8 +201,8 @@ pub fn apps(prefix: &str) -> anyhow::Result<Value> {
 }
 
 /// The pid of `app_id` (an app, or a `program-<id>`) in `prefix` as the engine sees it NOW, or None
-/// when it is not open. An error means the engine did not say: a failed run, or an id it does not
-/// list. Callers must not read that as "closed".
+/// when it is not open. An error means the engine did not say: a failed run, an id it does not list,
+/// or a helper named in the app's place. Callers must not read that as "closed".
 pub fn running_pid(app_id: &str, prefix: &str) -> anyhow::Result<Option<u32>> {
     let v = apps(prefix)?;
     let entry = ["apps", "programs"].iter()
@@ -211,10 +211,28 @@ pub fn running_pid(app_id: &str, prefix: &str) -> anyhow::Result<Option<u32>> {
         .find(|a| a.get("id").and_then(|i| i.as_str()) == Some(app_id))
         .ok_or_else(|| anyhow!("`neutron apps` does not list {app_id}"))?;
     match entry.get("running").and_then(|r| r.as_bool()) {
-        Some(true) => pid_from(entry).map(Some),
+        Some(true) => {
+            let pid = pid_from(entry)?;
+            let exe = entry.get("exe").and_then(|e| e.as_str()).unwrap_or("");
+            if !app_id.starts_with("program-") && is_other_program(pid, exe) {
+                return Err(anyhow!("`neutron apps` names a helper (pid {pid}) for {app_id}"));
+            }
+            Ok(Some(pid))
+        }
         Some(false) => Ok(None),
         None => Err(anyhow!("`neutron apps` does not say whether {app_id} is open")),
     }
+}
+
+/// Is `pid` a Windows program other than `exe`? CLIs up to 1.0.0-beta.59 also take a process for the
+/// app that is only given the app's path, such as its crash reporter, which can outlive the app: its
+/// card would then say Running with nothing to launch. Wine puts the program's own path first in the
+/// command line. False when that says nothing (Wine's loader is still starting it).
+fn is_other_program(pid: u32, exe: &str) -> bool {
+    let base = |p: &str| p.rsplit(['/', '\\']).next().unwrap_or("").to_lowercase();
+    let Ok(cmdline) = std::fs::read(format!("/proc/{pid}/cmdline")) else { return false };
+    let own = base(&String::from_utf8_lossy(cmdline.split(|&b| b == 0).next().unwrap_or_default()));
+    own.ends_with(".exe") && !exe.is_empty() && own != base(exe)
 }
 
 /// Resolve a prefix's paths. Pass None to let the ENGINE resolve its own default

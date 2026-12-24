@@ -944,10 +944,10 @@
   async function openApps() {
     view = "apps";
     if (!prefix || !prefixValid || refreshing) return;
-    const p = prefix;
+    const run = refreshRun;
     try {
-      const cat = await listApps(p);
-      if (p === prefix && !refreshing) showApps(cat);
+      const cat = await listApps(prefix);
+      if (run === refreshRun) showApps(cat);   // a refresh or another prefix since then has the newer answer
     } catch (_) {}
   }
 

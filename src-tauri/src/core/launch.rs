@@ -188,7 +188,8 @@ impl LaunchSession {
     /// Is `app_id` open in `prefix`, by this session's own pid or by the engine's answer? If so
     /// this session watches it. When the engine cannot say, the answer is no.
     fn watch_open_copy(&mut self, app_id: &str, prefix: &str) -> bool {
-        if self.app_id == app_id && self.prefix == prefix && self.is_alive() {
+        let watching = matches!(self.step, LaunchStep::Running { .. });
+        if watching && self.app_id == app_id && self.prefix == prefix && self.is_alive() {
             return true;
         }
         match crate::neutron::running_pid(app_id, prefix) {
@@ -415,6 +416,34 @@ mod tests {
     }
 
     #[test]
+    fn a_helper_given_the_apps_path_is_not_the_app() {
+        // An older CLI answers with the app's crash reporter, which is still up after the app closed.
+        use std::os::unix::process::CommandExt;
+        let exe = "/p/a/drive_c/Program Files/Adobe/Adobe Photoshop 2026/Photoshop.exe";
+        let run = |argv0: &str| {
+            let app = App(Command::new("sleep").arg0(argv0).arg("60").env("WINEPREFIX", "/p/a").spawn().unwrap());
+            while proc_env(app.pid(), "WINEPREFIX").is_none() {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            app
+        };
+        let cli = |pid: u32| FakeNeutron::new(&format!(
+            "case \"$2\" in apps) echo '{}';; *) echo '{{\"reason\":\"no\"}}'; exit 2;; esac",
+            serde_json::json!({ "ok": true, "apps": [{ "id": "photoshop", "running": true, "pid": pid, "exe": exe }] })));
+        let helper = run(r"C:\Program Files\Adobe\Adobe Photoshop 2026\Adobe Crash Processor.exe");
+        let fake = cli(helper.pid());
+        let mut s = ended("photoshop", "/p/a");
+        assert_eq!(*s.clean_exit(), LaunchStep::Idle);
+        assert!(!torn_down(&fake), "the app itself may be open too");
+        // Launch is not held up by it (`prefix info` refuses here, so nothing is started).
+        assert!(matches!(s.launch("photoshop", "/p/a", None), LaunchStep::Failed { at, .. } if at == "resolving"));
+        drop(fake);
+        let app = run(r"C:\Program Files\Adobe\Adobe Photoshop 2026\photoshop.exe");
+        let _fake = cli(app.pid());
+        assert!(matches!(s.launch("photoshop", "/p/a", None), LaunchStep::Running { .. }));
+    }
+
+    #[test]
     fn closing_a_program_leaves_the_programs_that_share_its_folder() {
         // Harmony and Play are run from one folder, and the engine's teardown takes the folder.
         let cli = answering("program-play", None);
@@ -439,6 +468,10 @@ mod tests {
         // Asked again while that one is watched: nothing is started and nothing is asked.
         assert!(matches!(s.launch("photoshop", "/p/a", None), LaunchStep::Running { .. }));
         assert_eq!(cli.calls().len(), 1);
+        // A launch that failed while the app was open is not the answer for the next one.
+        s.fail("launch", "no");
+        assert!(matches!(s.launch("photoshop", "/p/a", None), LaunchStep::Running { .. }));
+        assert_eq!(s.pid, Some(open.pid()));
     }
 
     #[test]

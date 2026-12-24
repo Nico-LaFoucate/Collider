@@ -53,6 +53,17 @@ test("opening All apps re-reads which apps are open", async () => {
   assert.equal(c.error, null);
 });
 
+test("opening All apps does not put an older answer over a newer refresh", async () => {
+  const { c } = await start(["apps", "openApps", "refresh"]);
+  const slow = deferred();
+  fake.on.listApps = () => slow.promise;
+  c.openApps(); await settle();
+  fake.on.listApps = () => ({ apps: [photoshop({ running: true, pid: 7 })], programs: [] });
+  await c.refresh();
+  slow.resolve({ apps: [], programs: [] }); await settle();
+  assert.equal(c.apps[0]?.pid, 7);
+});
+
 test("switching prefix takes the old prefix's cards off the screen at once", async () => {
   const { c } = await start(["prefix", "apps", "programs", "info", "health", "dotnet48", "useprefix", "refreshing", "error"], {
     listApps: () => ({ apps: [photoshop({ running: true, pid: 7 })], programs: [{ id: "program-x", name: "X" }], dotnet48: true }),
