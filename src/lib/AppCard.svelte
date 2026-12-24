@@ -95,7 +95,8 @@
     finally { busy = false; action = null; }
   }
 
-  // While Running, poll liveness; on exit, auto clean-exit (stop daemon, reset).
+  // While Running, poll liveness; on exit, auto clean-exit (stop daemon, reset). It answers Running
+  // when the app is still open in another process (a second copy or a launcher ended): keep watching.
   function startPolling() {
     stopPolling();
     pollTimer = setInterval(async () => {
@@ -103,7 +104,8 @@
         if (!(await isAppAlive(app.id, prefix))) {
           stopPolling(); action = "quit";
           try { step = await cleanExitApp(app.id, prefix); } finally { action = null; }
-          onexit?.();
+          if (step.step === "Running") startPolling();
+          else onexit?.();
         }
       } catch (e) { stopPolling(); error = String(e); }
     }, 1500);

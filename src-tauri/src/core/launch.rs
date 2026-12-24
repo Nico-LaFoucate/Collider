@@ -65,6 +65,11 @@ impl LaunchSession {
         prefix: &str,
         project: Option<&str>,
     ) -> &LaunchStep {
+        // Already open? Then watch that copy instead of starting a second one, which would hand
+        // over to it and exit. With a project the launch goes ahead: the app opens the file.
+        if project.is_none() && self.watch_open_copy(app_id, prefix) {
+            return &self.step;
+        }
         self.app_id = app_id.to_string();
         self.prefix = prefix.to_string();
 
@@ -158,6 +163,21 @@ impl LaunchSession {
         &self.step
     }
 
+    /// Is `app_id` open in `prefix`, by this session's own pid or by the engine's answer? If so
+    /// this session watches it. When the engine cannot say, the answer is no.
+    fn watch_open_copy(&mut self, app_id: &str, prefix: &str) -> bool {
+        if self.app_id == app_id && self.prefix == prefix && self.is_alive() {
+            return true;
+        }
+        match crate::neutron::running_pid(app_id, prefix) {
+            Ok(Some(pid)) => {
+                self.adopt(app_id, prefix, pid);
+                self.pid == Some(pid)
+            }
+            _ => false,
+        }
+    }
+
     pub fn is_alive(&self) -> bool {
         match self.pid {
             Some(pid) => pid_alive(pid),
@@ -165,11 +185,49 @@ impl LaunchSession {
         }
     }
 
-    /// The auto-detected clean exit: the user closed the app normally and the
-    /// frontend's liveness poll noticed. Stop the muxer, make sure the app is
-    /// really gone, and reset to Idle so the button returns to "Launch".
+    /// The frontend's liveness poll found the watched process gone: reset to Idle so the button
+    /// returns to "Launch", and let the engine clear away what the app left running.
+    ///
+    /// The watched process is not the app. A second copy hands over to the one already open and
+    /// exits, a launcher starts the program and exits, an app restarts itself. The engine's
+    /// teardown closes EVERY process of the app, and kills it when it does not close in time, save
+    /// question or not. So the engine is asked first, for a few seconds: a copy that is open is
+    /// watched from here on. The teardown runs only once the engine says the app is closed, and
+    /// never when it cannot say.
+    ///
+    /// It never runs for a program: the engine takes a program to be everything run from its
+    /// folder, and another program the user has open can share that folder.
     pub fn clean_exit(&mut self) -> &LaunchStep {
-        self.teardown(false)
+        if self.pid.is_none() || self.is_alive() {
+            return &self.step;
+        }
+        let (app_id, prefix) = (self.app_id.clone(), self.prefix.clone());
+        let mut closed = false;
+        for check in 0..EXIT_CHECKS {
+            if check > 0 {
+                std::thread::sleep(EXIT_CHECK_WAIT);
+            }
+            match crate::neutron::running_pid(&app_id, &prefix) {
+                Ok(Some(pid)) => {
+                    self.adopt(&app_id, &prefix, pid);
+                    if self.pid == Some(pid) {
+                        return &self.step;
+                    }
+                    closed = false;
+                }
+                Ok(None) => closed = true,
+                Err(e) => {
+                    eprintln!("[collider] could not ask whether {app_id} is still open: {e}");
+                    closed = false;
+                }
+            }
+        }
+        if closed && !app_id.starts_with("program-") {
+            return self.teardown(false);
+        }
+        self.pid = None;
+        self.step = LaunchStep::Idle;
+        &self.step
     }
 
     /// `force` skips the engine's graceful WM_CLOSE wait (up to 25 s). Only a Force quit sets it:
@@ -211,6 +269,10 @@ impl LaunchSession {
     }
 }
 
+/// How often, and how far apart, clean_exit asks the engine before it takes an app as closed.
+const EXIT_CHECKS: u32 = 3;
+const EXIT_CHECK_WAIT: std::time::Duration = std::time::Duration::from_millis(if cfg!(test) { 10 } else { 1000 });
+
 /// kill(pid, 0): no signal sent, just checks whether the process exists.
 fn pid_alive(pid: u32) -> bool {
     unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
@@ -225,4 +287,142 @@ fn kill_group(pid: u32) -> std::io::Result<()> {
 
 impl Default for LaunchSession {
     fn default() -> Self { Self::new() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::neutron::tests::FakeNeutron;
+    use std::process::{Child, Command};
+
+    /// A process that stands for an open app: `sleep` with the prefix in its environment.
+    struct App(Child);
+    impl App {
+        fn open(prefix: &str) -> Self {
+            App(Command::new("sleep").arg("60").env("WINEPREFIX", prefix).spawn().unwrap())
+        }
+        fn pid(&self) -> u32 { self.0.id() }
+        fn close(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    impl Drop for App {
+        fn drop(&mut self) { self.close(); }
+    }
+
+    /// `neutron --json apps` answering with one app (or program) of `id`.
+    fn apps_json(id: &str, pid: Option<u32>) -> String {
+        let list = if id.starts_with("program-") { "programs" } else { "apps" };
+        serde_json::json!({ "ok": true, list: [{ "id": id, "running": pid.is_some(), "pid": pid }] }).to_string()
+    }
+    fn answering(id: &str, pid: Option<u32>) -> FakeNeutron {
+        FakeNeutron::new(&format!(
+            "case \"$2\" in apps) echo '{}';; *) echo '{{\"ok\":true}}';; esac", apps_json(id, pid)))
+    }
+    fn torn_down(cli: &FakeNeutron) -> bool {
+        cli.calls().iter().any(|c| c.contains("teardown"))
+    }
+    /// A session whose watched process has ended.
+    fn ended(app_id: &str, prefix: &str) -> LaunchSession {
+        let mut s = LaunchSession::new();
+        let mut app = App::open(prefix);
+        s.adopt(app_id, prefix, app.pid());
+        assert!(matches!(s.step, LaunchStep::Running { .. }));
+        app.close();
+        assert!(!s.is_alive());
+        s
+    }
+
+    #[test]
+    fn the_watched_process_ending_does_not_close_the_copy_still_open() {
+        // Photoshop opened from the app menu; a second copy started here handed over and exited.
+        let open = App::open("/p/a");
+        let cli = answering("photoshop", Some(open.pid()));
+        let mut s = ended("photoshop", "/p/a");
+        assert!(matches!(s.clean_exit(), LaunchStep::Running { premiere_pid, .. } if *premiere_pid == open.pid()));
+        assert_eq!(s.pid, Some(open.pid()));
+        assert!(!torn_down(&cli), "{:?}", cli.calls());
+        assert!(pid_alive(open.pid()));
+    }
+
+    #[test]
+    fn an_app_that_comes_back_a_moment_later_is_picked_up() {
+        // The first answer says closed (a restart, or a launcher handing over), the next one open.
+        let open = App::open("/p/a");
+        let cli = FakeNeutron::new(&format!(
+            "case \"$2\" in apps) if [ -e \"$dir/again\" ]; then echo '{}'; else : > \"$dir/again\"; echo '{}'; fi;; \
+             *) echo '{{\"ok\":true}}';; esac",
+            apps_json("photoshop", Some(open.pid())), apps_json("photoshop", None)));
+        let mut s = ended("photoshop", "/p/a");
+        assert!(matches!(s.clean_exit(), LaunchStep::Running { .. }));
+        assert_eq!(s.pid, Some(open.pid()));
+        assert!(!torn_down(&cli));
+    }
+
+    #[test]
+    fn a_closed_adobe_app_is_cleaned_up_without_force() {
+        let cli = answering("photoshop", None);
+        let mut s = ended("photoshop", "/p/a");
+        assert_eq!(*s.clean_exit(), LaunchStep::Idle);
+        let calls = cli.calls();
+        assert_eq!(calls.last().unwrap(), "--json teardown --app photoshop --prefix /p/a");
+        assert_eq!(s.pid, None);
+    }
+
+    #[test]
+    fn nothing_is_closed_when_the_engine_cannot_say_or_nothing_is_watched() {
+        let cli = FakeNeutron::new("echo '{\"ok\":false,\"reason\":\"busy\"}'; exit 1");
+        let mut s = ended("photoshop", "/p/a");
+        assert_eq!(*s.clean_exit(), LaunchStep::Idle);
+        assert!(!torn_down(&cli), "{:?}", cli.calls());
+        // Nothing watched: not even a question.
+        let before = cli.calls().len();
+        s.clean_exit();
+        assert_eq!(cli.calls().len(), before);
+        // Still open: it stays Running.
+        let open = App::open("/p/a");
+        s.adopt("photoshop", "/p/a", open.pid());
+        assert!(matches!(s.clean_exit(), LaunchStep::Running { .. }));
+        assert_eq!(cli.calls().len(), before);
+    }
+
+    #[test]
+    fn closing_a_program_leaves_the_programs_that_share_its_folder() {
+        // Harmony and Play are run from one folder, and the engine's teardown takes the folder.
+        let cli = answering("program-play", None);
+        let mut s = ended("program-play", "/p/a");
+        assert_eq!(*s.clean_exit(), LaunchStep::Idle);
+        assert!(!torn_down(&cli), "{:?}", cli.calls());
+        // Force quit still closes it.
+        let open = App::open("/p/a");
+        s.adopt("program-play", "/p/a", open.pid());
+        s.force_quit();
+        assert!(cli.calls().last().unwrap().contains("teardown --app program-play --prefix /p/a --force"));
+    }
+
+    #[test]
+    fn launch_shows_the_copy_that_is_already_open() {
+        let open = App::open("/p/a");
+        let cli = answering("photoshop", Some(open.pid()));
+        let mut s = LaunchSession::new();
+        assert!(matches!(s.launch("photoshop", "/p/a", None), LaunchStep::Running { .. }));
+        assert_eq!(s.pid, Some(open.pid()));
+        assert_eq!(cli.calls(), ["--json apps --prefix /p/a"]);
+        // Asked again while that one is watched: nothing is started and nothing is asked.
+        assert!(matches!(s.launch("photoshop", "/p/a", None), LaunchStep::Running { .. }));
+        assert_eq!(cli.calls().len(), 1);
+    }
+
+    #[test]
+    fn launch_goes_ahead_when_the_app_is_not_open() {
+        // `prefix info` refuses here, so the launch stops at its first step and starts nothing.
+        for apps in [format!("echo '{}'", apps_json("photoshop", None)), "exit 1".to_string()] {
+            let cli = FakeNeutron::new(&format!(
+                "case \"$2\" in apps) {apps};; *) echo '{{\"reason\":\"no\"}}'; exit 2;; esac"));
+            let mut s = LaunchSession::new();
+            assert!(matches!(s.launch("photoshop", "/p/a", None), LaunchStep::Failed { at, .. } if at == "resolving"));
+            assert_eq!(cli.calls().last().unwrap(), "--json prefix info /p/a");
+        }
+    }
 }

@@ -44,7 +44,19 @@ impl std::error::Error for NeutronError {}
 /// 'encodings'". We remove these so the child uses the SYSTEM Python and
 /// libraries — exactly as it would if the user ran `neutron` in their shell.
 fn clean_command() -> Command {
-    clean_command_for("neutron")
+    clean_command_for(&neutron_bin())
+}
+
+/// The CLI this boundary runs: `neutron` on PATH (main.rs puts ~/.local/bin on it).
+#[cfg(not(test))]
+fn neutron_bin() -> String {
+    "neutron".to_string()
+}
+
+/// Under test: the fake this thread set (`tests::FakeNeutron`), and never a real CLI.
+#[cfg(test)]
+fn neutron_bin() -> String {
+    tests::fake_neutron_bin()
 }
 
 fn clean_command_for(bin: &str) -> Command {
@@ -186,6 +198,23 @@ pub fn launch_app(
 /// that powers Collider's per-app widget grid. Pure detection — launches nothing.
 pub fn apps(prefix: &str) -> anyhow::Result<Value> {
     run_json(&["apps", "--prefix", prefix])
+}
+
+/// The pid of `app_id` (an app, or a `program-<id>`) in `prefix` as the engine sees it NOW, or None
+/// when it is not open. An error means the engine did not say: a failed run, or an id it does not
+/// list. Callers must not read that as "closed".
+pub fn running_pid(app_id: &str, prefix: &str) -> anyhow::Result<Option<u32>> {
+    let v = apps(prefix)?;
+    let entry = ["apps", "programs"].iter()
+        .filter_map(|k| v.get(k).and_then(|l| l.as_array()))
+        .flatten()
+        .find(|a| a.get("id").and_then(|i| i.as_str()) == Some(app_id))
+        .ok_or_else(|| anyhow!("`neutron apps` does not list {app_id}"))?;
+    match entry.get("running").and_then(|r| r.as_bool()) {
+        Some(true) => pid_from(entry).map(Some),
+        Some(false) => Ok(None),
+        None => Err(anyhow!("`neutron apps` does not say whether {app_id} is open")),
+    }
 }
 
 /// Resolve a prefix's paths. Pass None to let the ENGINE resolve its own default
@@ -541,7 +570,7 @@ pub fn caption_icons(prefix: &str, dir: Option<(&str, &str)>) -> anyhow::Result<
 /// Run `neutron --json --progress <args>` and stream its NDJSON events to `on_event`. Returns the
 /// terminal `result` object.
 fn run_stream(args: &[&str], on_event: impl FnMut(Value)) -> anyhow::Result<Value> {
-    run_stream_with("neutron", args, on_event)
+    run_stream_with(&neutron_bin(), args, on_event)
 }
 
 fn run_stream_with(bin: &str, args: &[&str], mut on_event: impl FnMut(Value)) -> anyhow::Result<Value> {
@@ -655,9 +684,46 @@ fn pid_from(v: &Value) -> anyhow::Result<u32> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::mudhut::tests::write_executable;
+    use std::cell::RefCell;
+    use std::path::PathBuf;
+
+    thread_local! { static FAKE: RefCell<Option<String>> = const { RefCell::new(None) }; }
+
+    pub(crate) fn fake_neutron_bin() -> String {
+        FAKE.with(|f| f.borrow().clone()).unwrap_or_else(|| "/nonexistent/neutron".to_string())
+    }
+
+    /// A fake `neutron` for the current test thread: a /bin/sh script in its own folder (`$dir` in
+    /// the script). Each run's arguments go to `<dir>/calls`, one run per line. Dropping it removes it.
+    pub(crate) struct FakeNeutron {
+        pub dir: PathBuf,
+    }
+    impl FakeNeutron {
+        pub(crate) fn new(script: &str) -> Self {
+            static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!("collider-neutron-cli-{}-{n}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let bin = dir.join("neutron");
+            write_executable(&bin, &format!(
+                "#!/bin/sh\ndir='{}'\necho \"$*\" >> \"$dir/calls\"\n{script}\n", dir.display()));
+            FAKE.with(|f| *f.borrow_mut() = Some(bin.to_string_lossy().into_owned()));
+            Self { dir }
+        }
+        pub(crate) fn calls(&self) -> Vec<String> {
+            std::fs::read_to_string(self.dir.join("calls")).unwrap_or_default()
+                .lines().map(str::to_string).collect()
+        }
+    }
+    impl Drop for FakeNeutron {
+        fn drop(&mut self) {
+            FAKE.with(|f| *f.borrow_mut() = None);
+            std::fs::remove_dir_all(&self.dir).ok();
+        }
+    }
 
     #[test]
     fn prefix_tool_runs_only_winecfg_or_regedit() {
