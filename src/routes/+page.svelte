@@ -709,8 +709,7 @@
   async function adoptPrefix(dir, name = null) {
     prefixMsg = null; error = null;
     try {
-      await addPrefix(dir, name);
-      await useprefix(dir);
+      await useprefix(await addPrefix(dir, name));
     } catch (e) { prefixMsg = String(e); error = String(e); }
   }
 

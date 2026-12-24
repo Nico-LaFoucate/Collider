@@ -314,6 +314,7 @@ fn install_stream_with(
     opts: &InstallOpts,
     on_event: &mut dyn FnMut(Value),
 ) -> anyhow::Result<Value> {
+    let prefix = &crate::core::prefixes::normalize_path(prefix).map_err(|e| anyhow!(e))?;
     let mut args: Vec<String> = vec![
         "install".into(), app.into(),
         "--method".into(), method.into(),
@@ -624,6 +625,21 @@ pub(crate) mod tests {
             ["--json", "install", "photoshop", "--method", "offline", "--prefix", "/home/u/My Prefix",
              "--source", "/m/disc.iso"]
         );
+    }
+
+    /// "~/x" typed into "Install into" made Mud Hut fill a folder named "~" (no shell expands it).
+    #[test]
+    fn install_never_passes_a_tilde_or_a_relative_prefix() {
+        let f = fake("echo '{\"event\":\"result\",\"ok\":true}'\n");
+        let run = |p: &str| install_stream_with(&f.bin, "photoshop", "windows", p, Some("/m/c"), &InstallOpts::default(), &mut |_| {});
+        run("~/Neutron-Prefixes/Adobe").unwrap();
+        let want = format!("{}/Neutron-Prefixes/Adobe", std::env::var("HOME").unwrap());
+        assert_eq!(argv(&f)[5..7], ["--prefix".to_string(), want]);
+        std::fs::remove_file(f.dir.join("args")).unwrap();
+        for bad in ["", " ", "rel/x"] {
+            assert!(run(bad).is_err(), "{bad:?}");
+        }
+        assert!(argv(&f).is_empty(), "mudhut must not have run");
     }
 
     #[test]

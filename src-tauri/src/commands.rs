@@ -165,8 +165,9 @@ pub fn discover_prefixes() -> Result<Value, String> {
     Ok(serde_json::json!({ "found": found }))
 }
 
+/// Resolves with the path as registered ("~/x" is stored as the absolute path).
 #[tauri::command]
-pub fn add_prefix(path: String, name: Option<String>) -> Result<(), String> {
+pub fn add_prefix(path: String, name: Option<String>) -> Result<String, String> {
     crate::core::prefixes::add(&path, name.as_deref())
 }
 

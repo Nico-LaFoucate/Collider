@@ -190,9 +190,39 @@ fn save(mut f: impl FnMut(&mut settings::Settings)) -> Result<(), String> {
     settings::save(&s).map_err(|e| e.to_string())
 }
 
+/// The absolute path of a prefix folder the user typed. No shell sees it, so `~/x` would be a folder
+/// named "~" in the current one: a leading `~` is HOME here, and anything that is not a full path is
+/// refused with a message to show.
+pub fn normalize_path(typed: &str) -> Result<String, String> {
+    normalize(typed, home().as_deref())
+}
+
+fn normalize(typed: &str, home: Option<&Path>) -> Result<String, String> {
+    // A folder chosen in the dialog exists: its name is taken as it is.
+    if Path::new(typed).is_absolute() && Path::new(typed).is_dir() {
+        return Ok(typed.to_string());
+    }
+    let p = typed.trim();
+    if p.is_empty() {
+        return Err("Enter the folder for the prefix first.".into());
+    }
+    let full = match (p.strip_prefix('~'), home) {
+        (Some(""), Some(h)) => h.to_path_buf(),
+        (Some(rest), Some(h)) if rest.starts_with('/') => h.join(rest.trim_start_matches('/')),
+        _ => PathBuf::from(p),
+    };
+    if !full.is_absolute() {
+        return Err(format!("Enter the full path of the folder, starting with / or ~/ (not {p})."));
+    }
+    Ok(full.to_string_lossy().into_owned())
+}
+
 /// Register a prefix. Idempotent on path; selects it if nothing is selected yet, so adding your
-/// first prefix doesn't then require a second click to use it.
-pub fn add(path: &str, name: Option<&str>) -> Result<(), String> {
+/// first prefix doesn't then require a second click to use it. Returns the path as registered
+/// (`normalize_path`), which is the one to use from then on.
+pub fn add(path: &str, name: Option<&str>) -> Result<String, String> {
+    let path = normalize_path(path)?;
+    let path = path.as_str();
     if !is_prefix(Path::new(path)) {
         return Err(format!("not a wine prefix (no drive_c): {path}"));
     }
@@ -206,7 +236,8 @@ pub fn add(path: &str, name: Option<&str>) -> Result<(), String> {
         if s.selected_prefix.is_none() {
             s.selected_prefix = Some(path.to_string());
         }
-    })
+    })?;
+    Ok(path.to_string())
 }
 
 /// Forget a prefix. Removes the registry entry ONLY — never touches the prefix on disk, which
@@ -245,6 +276,39 @@ pub fn selected() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_typed_prefix_path_is_made_absolute_or_refused() {
+        let home = Path::new("/home/u");
+        let n = |p: &str| normalize(p, Some(home));
+        assert_eq!(n("~/Neutron-Prefixes/Adobe").unwrap(), "/home/u/Neutron-Prefixes/Adobe");
+        assert_eq!(n("  ~/My Prefix \n").unwrap(), "/home/u/My Prefix");
+        assert_eq!(n("~").unwrap(), "/home/u");
+        assert_eq!(n("/mnt/big/Adobe 2026").unwrap(), "/mnt/big/Adobe 2026");
+        for bad in ["", "   ", "rel/x", "./x", "~other/x", "$HOME/x"] {
+            assert!(n(bad).is_err(), "{bad:?} must be refused");
+        }
+        assert!(n("rel/x").unwrap_err().contains("rel/x"), "the message names what was typed");
+        assert!(normalize("~/x", None).is_err(), "no HOME: never a folder named ~");
+    }
+
+    /// A folder chosen in the dialog keeps its exact name, a trailing space included.
+    #[test]
+    fn an_existing_folder_is_taken_as_it_is() {
+        let dir = std::env::temp_dir().join(format!("collider-prefix {} ", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.to_string_lossy().into_owned();
+        assert_eq!(normalize(&p, None).unwrap(), p);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Not a prefix, so nothing is written to the settings; the message shows the expanded path.
+    #[test]
+    fn adding_a_tilde_path_looks_at_the_expanded_one() {
+        let e = add("~/collider-no-such-prefix", None).unwrap_err();
+        let want = home().unwrap().join("collider-no-such-prefix");
+        assert!(e.ends_with(&want.to_string_lossy().into_owned()), "{e}");
+    }
 
     #[test]
     fn cli_prefix_list_paths_come_from_the_cli_payload() {

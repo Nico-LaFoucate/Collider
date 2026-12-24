@@ -30,6 +30,7 @@ export async function discoverPrefixes() {
   return await invoke("discover_prefixes");
 }
 
+/** Register a prefix. Resolves with its path as registered: a typed "~/x" comes back absolute. */
 export async function addPrefix(path, name = null) {
   return await invoke("add_prefix", { path, name });
 }
