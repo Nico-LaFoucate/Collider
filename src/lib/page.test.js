@@ -159,3 +159,17 @@ test("an install waits for the update running in its prefix", async () => {
   await running;
   assert.equal(upd.jobs[B], undefined);
 });
+
+test("closing Collider asks first while plugins are being installed", async () => {
+  const job = deferred();
+  const { c, close } = await start(["busyJobs", "closeGuard"], { pluginsInstall: () => job.promise });
+  const { runPluginInstall } = await store("plugin-job.svelte.js");
+  const done = runPluginInstall(B, ["/d/setup.exe"], null);
+  assert.equal(c.busyJobs().length, 1);
+  assert.match(c.busyJobs()[0], /“Adobe 2026”/);
+  assert.equal(close(), true);
+  job.resolve({ installed: [] });
+  await done;
+  assert.deepEqual(c.busyJobs(), []);
+  assert.equal(close(), false);
+});

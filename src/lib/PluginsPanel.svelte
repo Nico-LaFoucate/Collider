@@ -3,10 +3,11 @@
   // Plugins tab: what the selected prefix holds, and a way to add more. `neutron plugins` does the work
   // (where each kind of file goes, the extension signature check, running a vendor installer in the
   // prefix); this panel picks or receives files, shows the engine's verdict for each, and opens folders.
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
-  import { pluginsList, pluginsFolders, pluginsInstall, openPrefixFolder, chooseFolder } from "$lib/api.js";
+  import { pluginsList, pluginsFolders, openPrefixFolder, chooseFolder } from "$lib/api.js";
+  import { plug, runPluginInstall } from "$lib/plugin-job.svelte.js";
 
   let { prefix } = $props();
 
@@ -31,10 +32,14 @@
   let folders = $state({});
   let error = $state(null);
   let loading = $state(true);
-  let busy = $state(false);          // an install is running (a vendor installer may take minutes)
-  let busyText = $state("");
-  let results = $state(null);        // the engine's per-file verdicts of the last install
-  let note = $state(null);
+  // The install and its results outlive this panel (plugin-job.svelte.js).
+  const busy = $derived(plug.running !== null);   // an install is running (a vendor installer may take minutes)
+  const busyText = $derived(!plug.running ? ""
+    : plug.running.prefix !== prefix ? $tr("Plugins are being installed in another prefix. Wait for that to finish.")
+    : plug.running.installer ? $tr("Running the installer. Finish it in its own window; this waits until it is done.")
+    : $tr("Installing…"));
+  const results = $derived(plug.results[prefix]?.rows ?? null);   // the engine's per-file verdicts so far
+  const note = $derived(plug.results[prefix]?.note ?? null);
   let pendingScripts = $state(null); // scripts waiting for "which app is this for?"
   let scriptApp = $state(null);
   let dropping = $state(false);
@@ -61,7 +66,6 @@
   }
 
   const isScript = (p) => /\.(jsx|jsxbin)$/i.test(p);
-  const isInstaller = (p) => /\.(exe|msi)$/i.test(p);
   const base = (p) => p.replace(/\/+$/, "").split("/").pop();
 
   // Scripts need to know their app; everything else is placed by its type. Ask once for the scripts,
@@ -83,22 +87,8 @@
     await run(files, scriptApp);
   }
 
-  async function run(files, app) {
-    busy = true;
-    busyText = files.some(isInstaller)
-      ? t("Running the installer. Finish it in its own window; this waits until it is done.")
-      : t("Installing…");
-    try {
-      const r = await pluginsInstall(prefix, files, app);
-      results = [...(results ?? []), ...(r.installed ?? [])];
-      note = (r.installed ?? []).some((x) => x.ok) ? r.note : note;
-    } catch (e) {
-      results = [...(results ?? []), ...files.map((f) => ({ file: f, ok: false, reason: String(e) }))];
-    } finally {
-      busy = false;
-      await load();
-    }
-  }
+  const run = (files, app) => runPluginInstall(prefix, files, app);
+  function clearResults() { delete plug.results[prefix]; }
 
   async function pickFiles() {
     const picked = await open({ multiple: true, directory: false, title: t("Choose plugins to install"),
@@ -115,8 +105,11 @@
     try { await openPrefixFolder(path); } catch (e) { error = String(e); }
   }
 
+  // What the prefix holds: read when the panel opens, and again each time an install ends (this
+  // panel may not be the one that started it).
+  $effect(() => { if (!plug.running) untrack(load); });
   onMount(() => {
-    load();
+    if (plug.running) load();
     let unlisten = null;
     getCurrentWebview()
       .onDragDropEvent((ev) => {
@@ -180,7 +173,7 @@
           </div>
         {/each}
         {#if note}<div class="pp-line ok">{note}</div>{/if}
-        <button class="pp-link" onclick={() => { results = null; note = null; }}>{$tr('Clear')}</button>
+        <button class="pp-link" onclick={clearResults}>{$tr('Clear')}</button>
       </div>
     {/if}
   </section>

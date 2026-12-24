@@ -15,6 +15,7 @@
   import SupportPanel from "$lib/SupportPanel.svelte";
   import { upd, startUpdateChecks, stopUpdateChecks, setUpdateHooks, check, checkNow,
            runUpdate, runYearlyInstall, runWizardInstall, targetLabels, anyJob, outcomeFor, ukey } from "$lib/updates.svelte.js";
+  import { plug } from "$lib/plugin-job.svelte.js";
   import { updateAllPlan, hasVerifiedUpdate, prefixSummary, readyCount, activeUpdate, waitSentence,
            cardView, joinNames, installedLabel, targetLabel, upToSize, downloadDetail, prefixError,
            SPEECH_APPS, SPEECH_LABEL, SPEECH_HELP, rowKey } from "$lib/updates-logic.js";
@@ -80,6 +81,11 @@
     if (progInstall.running) {
       jobs.push(t("{program} is installing a program. Close Collider after its installer finishes.",
                   { program: progInstall.name }));
+    }
+    if (plug.running) {
+      const at = plug.running.prefix;
+      jobs.push(t("Plugins are being installed in “{prefix}”. Close Collider after that finishes.",
+                  { prefix: prefixes.find((p) => p.path === at)?.name ?? at }));
     }
     if (dotnetJob.running) {
       jobs.push(t("Microsoft .NET Framework 4.8 is being added to this prefix. If you close Collider now, it stops partway."));

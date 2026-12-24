@@ -393,6 +393,8 @@ export default {
   "Photoshop plugins": "Photoshop 插件",
   "Photoshop scripts": "Photoshop 脚本",
   "Plugins": "插件",
+  "Plugins are being installed in another prefix. Wait for that to finish.": "正在向另一个前缀安装插件，请等待完成。",
+  "Plugins are being installed in “{prefix}”. Close Collider after that finishes.": "正在向“{prefix}”安装插件。请等安装结束后再关闭 Collider。",
   "Plugins, extensions, scripts and installers": "插件、扩展、脚本和安装程序",
   "Programs": "程序",
   "Running the installer. Finish it in its own window; this waits until it is done.": "正在运行安装程序。请在其窗口中完成安装；这里会等到它结束。",

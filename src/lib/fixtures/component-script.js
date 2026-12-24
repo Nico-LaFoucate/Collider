@@ -31,6 +31,7 @@ export async function loadComponent(file, { cache }) {
     ${names.map((n) => `export const ${n} = (...a) => call("${n}", a);`).join("\n")}`);
   // Svelte's lifecycle and the parts of Tauri the scripts touch.
   writeFileSync(join(out, "host.js"), `
+    export { untrack } from "svelte/internal/client";
     export const life = { mount: [], destroy: [], close: null };
     export const onMount = (f) => life.mount.push(f);
     export const onDestroy = (f) => life.destroy.push(f);
@@ -48,8 +49,7 @@ export async function loadComponent(file, { cache }) {
   const head = [];
   script = script.replace(/^\s*import\s+([\s\S]*?)\s+from\s+"([^"]+)";.*$/gm, (_, what, from) => {
     if (from.endsWith(".svelte")) head.push(`const ${what} = null;`);
-    else if (from === "svelte") head.push(`import ${what.replace(/,?\s*\buntrack\b/, "")} from "./host.js";`,
-      ...(/\buntrack\b/.test(what) ? [`import { untrack } from "svelte/internal/client";`] : []));
+    else if (from === "svelte") head.push(`import ${what} from "./host.js";`);
     else if (from.startsWith("@tauri-apps/")) head.push(`import ${what} from "./host.js";`);
     else if (from === "$lib/i18n") head.push(`import ${what} from "./i18n/index.js";`);
     else {
