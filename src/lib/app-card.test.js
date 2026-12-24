@@ -1,7 +1,7 @@
 // Tests for AppCard.svelte's state: what a card shows and asks the backend. Run: node --test src/lib/
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { loadComponent, settle } from "./fixtures/component-script.js";
+import { deferred, loadComponent, settle } from "./fixtures/component-script.js";
 
 const { fake, mount } = await loadComponent("AppCard.svelte", { cache: "app-card" });
 const P = "/home/u/Neutron Prefixes/Adobe 2026";
@@ -32,5 +32,51 @@ test("the watched process ended but the app is still open: the card stays Runnin
   assert.equal(exits, 1);
   ctx.mock.timers.tick(6000); await settle();
   assert.equal(named("cleanExitApp").length, 2, "no poll is left");
+  card.unmount();
+});
+
+test("a card shown again takes up the app it launched before", async (ctx) => {
+  ctx.mock.timers.enable({ apis: ["setInterval"] });
+  let session = idle;
+  fake.on = { currentStepApp: () => session, launchApp: () => (session = running(10)), isAppAlive: () => true,
+              adoptApp: () => running(99) };
+  const first = await mount({ app: app(), prefix: P }, EXPOSE);
+  await settle();
+  await first.c.onLaunch();
+  first.unmount();                                    // the user opens another tab
+  ctx.mock.timers.tick(3000); await settle();
+  assert.equal(named("isAppAlive").length, 0, "a card that is gone polls nothing");
+  // Back: the app list still says "not running", from before the launch.
+  const again = await mount({ app: app(), prefix: P }, EXPOSE);
+  await settle();
+  assert.deepEqual(named("currentStepApp").at(-1), ["currentStepApp", "photoshop", P]);
+  assert.equal(again.c.buttonLabel, "Running");
+  ctx.mock.timers.tick(1500); await settle();
+  assert.equal(named("isAppAlive").length, 1);
+  assert.equal(named("adoptApp").length, 0);
+  again.unmount();
+});
+
+test("a card closed during its launch leaves no poll behind", async (ctx) => {
+  ctx.mock.timers.enable({ apis: ["setInterval"] });
+  const launch = deferred();
+  fake.on = { ...fake.on, launchApp: () => launch.promise, isAppAlive: () => true };
+  const card = await mount({ app: app(), prefix: P }, EXPOSE);
+  await settle();
+  const done = card.c.onLaunch();
+  card.unmount();
+  launch.resolve(running(10));
+  await done;
+  ctx.mock.timers.tick(3000); await settle();
+  assert.equal(named("isAppAlive").length, 0);
+});
+
+test("with no session of its own, a card still takes up the app the list says is open", async (ctx) => {
+  ctx.mock.timers.enable({ apis: ["setInterval"] });
+  fake.on = { currentStepApp: () => { throw new Error("no"); }, adoptApp: () => running(42) };
+  const card = await mount({ app: app({ running: true, pid: 42 }), prefix: P }, EXPOSE);
+  await settle();
+  assert.deepEqual(named("adoptApp"), [["adoptApp", "photoshop", P, 42]]);
+  assert.equal(card.c.buttonLabel, "Running");
   card.unmount();
 });

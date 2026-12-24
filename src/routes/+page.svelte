@@ -898,6 +898,24 @@
     }
   }
 
+  function showApps(cat) {
+    apps = (cat?.apps ?? []).filter((a) => a.installed);
+    programs = cat?.programs ?? [];
+    dotnet48 = cat?.dotnet48 ?? false;
+  }
+
+  // All apps: re-read what is installed and open (an app may have been started from the app menu
+  // since the last refresh). Quiet: a read that fails keeps the cards that are there.
+  async function openApps() {
+    view = "apps";
+    if (!prefix || !prefixValid || refreshing) return;
+    const p = prefix;
+    try {
+      const cat = await listApps(p);
+      if (p === prefix && !refreshing) showApps(cat);
+    } catch (_) {}
+  }
+
   async function refresh() {
     error = null;
     refreshing = true;
@@ -909,9 +927,7 @@
       // that are installed in it.
       try { health = await doctor(prefix); } catch (e) { health = null; }
       const cat = await listApps(prefix);          // the app catalog + install status
-      apps = (cat?.apps ?? []).filter((a) => a.installed);
-      programs = cat?.programs ?? [];
-      dotnet48 = cat?.dotnet48 ?? false;
+      showApps(cat);
       // Re-read what Mud Hut says about this prefix too (locally, Adobe is not contacted): which
       // apps are open decides whether Update is offered, and an app closed outside Collider
       // would otherwise keep "Close … first" until the next scheduled check.
@@ -968,7 +984,7 @@
     <nav>
       <div class="nav-section">{$tr('Library')}</div>
       <div class="nav-item" class:active={view === "apps"} role="button" tabindex="0"
-           onclick={() => (view = "apps")}>{$tr('All apps')}</div>
+           onclick={openApps}>{$tr('All apps')}</div>
       <div class="nav-item" class:active={view === "plugins"} role="button" tabindex="0"
            onclick={() => (view = "plugins")}>{$tr('Plugins')}</div>
       <div class="nav-section">{$tr('Tools')}</div>
@@ -1511,7 +1527,7 @@
               <div class="signin-h">✓ {$tr("{name} installed", { name: mhInstall.name })}</div>
               <div class="signin-d">{$tr('Installed into')} {mhTarget}{$tr('. It now appears in')} <b>{$tr('Apps')}</b>{$tr(' — launch it there and sign in inside the app, the same as on Windows.')}</div>
               {#if mhInstall.note}<div class="signin-d warn">{mhInstall.note}</div>{/if}
-              <button class="primary" onclick={() => { view = "apps"; }}>{$tr('Go to Apps')}</button>
+              <button class="primary" onclick={openApps}>{$tr('Go to Apps')}</button>
               <button class="ghost" onclick={resetInstall}>{$tr('Install another')}</button>
             </div>
           {:else if mhInstall.phase === "error"}
