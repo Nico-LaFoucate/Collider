@@ -162,15 +162,73 @@ pub fn import_from_cli() -> Vec<String> {
     }
     let Ok(list) = crate::neutron::prefix_list() else { return Vec::new() };
     let mut added = Vec::new();
-    for path in cli_prefix_paths(&list) {
-        if !is_prefix(Path::new(&path)) {
-            continue;                      // recorded but gone (or not a prefix): do not offer it
-        }
+    for path in importable(&list, unfinished().as_deref()) {
         if add(&path, None).is_ok() {
             added.push(path);              // `add` selects the first one when nothing is selected
         }
     }
     added
+}
+
+/// The CLI's prefixes that can be opened. Left out: one that is gone, and one whose setup stopped
+/// partway (`unfinished`, or no registry: Wine never got to the end). The CLI records a prefix when
+/// it starts on it, so its list alone does not say that a prefix is finished.
+fn importable(list: &serde_json::Value, unfinished: Option<&str>) -> Vec<String> {
+    let same = |p: &str| unfinished.is_some_and(|u| {
+        p == u || matches!((std::fs::canonicalize(p), std::fs::canonicalize(u)), (Ok(a), Ok(b)) if a == b)
+    });
+    cli_prefix_paths(list)
+        .into_iter()
+        .filter(|p| is_prefix(Path::new(p)) && Path::new(p).join("system.reg").is_file() && !same(p))
+        .collect()
+}
+
+/// The note of a prefix Collider is setting up: its path, written before the work starts and removed
+/// when it is done. When Collider closes in between, the CLI stops at its next step, and this is
+/// how the next start knows.
+fn unfinished_note() -> Option<PathBuf> {
+    crate::core::xdg::collider_config_dir().map(|d| d.join("unfinished-prefix"))
+}
+
+fn unfinished_in(note: &Path) -> Option<String> {
+    let p = std::fs::read_to_string(note).ok()?;
+    is_prefix(Path::new(&p)).then_some(p)
+}
+
+/// The prefix for other programs whose setup stopped partway, while it is still there.
+pub fn unfinished() -> Option<String> {
+    unfinished_in(&unfinished_note()?)
+}
+
+/// First run: a new, empty prefix for other Windows programs, or the rest of the setup of one that
+/// stopped partway. The result carries the prefix's path.
+pub fn create_programs(on_event: impl FnMut(serde_json::Value)) -> anyhow::Result<serde_json::Value> {
+    let note = unfinished_note().ok_or_else(|| anyhow::anyhow!("no HOME"))?;
+    create_programs_with(&note, on_event)
+}
+
+fn create_programs_with(note: &Path, on_event: impl FnMut(serde_json::Value)) -> anyhow::Result<serde_json::Value> {
+    let path = match unfinished_in(note) {
+        Some(p) => p,
+        None => crate::neutron::programs_prefix_target()?
+            .get("prefix").and_then(|p| p.as_str()).map(str::to_string)
+            .ok_or_else(|| anyhow::anyhow!("`neutron prefix create` named no folder"))?,
+    };
+    let noted = note.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(note, &path));
+    if let Err(e) = noted {
+        eprintln!("[collider] could not note the unfinished prefix: {e}");
+    }
+    // `prefix create` takes a new folder; once Wine has made a registry there it is `provision`'s.
+    let mut v = if Path::new(&path).join("system.reg").is_file() {
+        crate::neutron::provision_stream(&path, on_event)?
+    } else {
+        crate::neutron::create_prefix_stream(&path, on_event)?
+    };
+    if v.get("prefix").and_then(|p| p.as_str()).is_none() {
+        v["prefix"] = path.into();
+    }
+    let _ = std::fs::remove_file(note);
+    Ok(v)
 }
 
 /// The paths in `neutron --json prefix list` (the CLI's `{"ok": true, "prefixes": [{path, ...}]}`).
@@ -259,5 +317,53 @@ mod tests {
         assert_eq!(cli_prefix_paths(&list), vec!["/p/one".to_string(), "/p/two".to_string()]);
         assert!(cli_prefix_paths(&serde_json::json!({ "ok": true })).is_empty());
         assert!(cli_prefix_paths(&serde_json::json!({ "ok": true, "prefixes": null })).is_empty());
+    }
+
+    use crate::neutron::tests::FakeNeutron;
+
+    /// `prefix create` in the fake makes the folder, reports its first step, and then either stops
+    /// there (as the CLI does when Collider closes) or, once `<dir>/go` exists, finishes.
+    fn fake_create() -> FakeNeutron {
+        FakeNeutron::new(
+            r#"p="$dir/Programs"
+case "$*" in
+  *"create --dry-run") [ -e "$p" ] && p="$dir/Programs-2"; echo "{\"ok\":true,\"prefix\":\"$p\"}";;
+  *"prefix create "*|*"prefix provision "*)
+    for last; do :; done
+    mkdir -p "$last/drive_c"; echo '{"event":"progress","pct":38}'
+    [ -e "$dir/go" ] || { : > "$last/system.reg"; exit 0; }
+    echo "{\"event\":\"result\",\"ok\":true}";;
+esac"#)
+    }
+
+    #[test]
+    fn a_prefix_whose_setup_stopped_is_finished_and_not_opened() {
+        let cli = fake_create();
+        let note = cli.dir.join("cfg/unfinished-prefix");
+        let made = cli.dir.join("Programs").to_string_lossy().into_owned();
+        assert!(create_programs_with(&note, |_| {}).is_err());
+        assert_eq!(unfinished_in(&note).as_deref(), Some(made.as_str()));
+        // The CLI lists it, but the next start does not take it for a good one.
+        let other = cli.dir.join("Adobe");
+        std::fs::create_dir_all(other.join("drive_c")).unwrap();
+        std::fs::write(other.join("system.reg"), "").unwrap();
+        let other = other.to_string_lossy().into_owned();
+        let list = serde_json::json!({ "prefixes": [{ "path": made }, { "path": other }] });
+        assert_eq!(importable(&list, unfinished_in(&note).as_deref()), [other.clone()]);
+        // Setting one up again finishes that one instead of making a second.
+        std::fs::write(cli.dir.join("go"), "").unwrap();
+        let v = create_programs_with(&note, |_| {}).unwrap();
+        assert_eq!(v["prefix"], made);
+        assert!(cli.calls().last().unwrap().ends_with(&format!("prefix provision {made}")), "{:?}", cli.calls());
+        assert_eq!(unfinished_in(&note), None);
+        assert_eq!(importable(&list, None), [made, other]);
+    }
+
+    #[test]
+    fn a_prefix_wine_never_finished_is_not_opened() {
+        let cli = fake_create();
+        let half = cli.dir.join("half");
+        std::fs::create_dir_all(half.join("drive_c")).unwrap();
+        assert!(importable(&serde_json::json!({ "prefixes": [{ "path": half }] }), None).is_empty());
     }
 }

@@ -90,6 +90,9 @@
     if (dotnetJob.running) {
       jobs.push(t("Microsoft .NET Framework 4.8 is being added to this prefix. If you close Collider now, it stops partway."));
     }
+    if (progPrefix.running) {
+      jobs.push(t("A prefix for other programs is being set up. If you close Collider now, it stops partway, and you would need to set it up again."));
+    }
     if (provisioning) {
       const name = prefixes.find((p) => p.path === provisioning)?.name ?? provisioning;
       jobs.push(t("“{prefix}” is being provisioned. If you close Collider now, provisioning stops partway; run Provision again afterward.",

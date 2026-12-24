@@ -173,3 +173,17 @@ test("closing Collider asks first while plugins are being installed", async () =
   assert.deepEqual(c.busyJobs(), []);
   assert.equal(close(), false);
 });
+
+test("closing Collider asks first while a prefix for other programs is being set up", async () => {
+  const job = deferred();
+  const { c, close } = await start(["busyJobs", "setUpProgramsPrefix", "prefix"], { createProgramsPrefix: () => job.promise });
+  const done = c.setUpProgramsPrefix();
+  await settle();
+  assert.equal(c.busyJobs().length, 1);
+  assert.match(c.busyJobs()[0], /prefix for other programs is being set up/);
+  assert.equal(close(), true);
+  job.resolve({ prefix: B });
+  await done;
+  assert.deepEqual(c.busyJobs(), []);
+  assert.equal(c.prefix, B);
+});

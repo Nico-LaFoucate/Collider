@@ -49,6 +49,7 @@ export default {
   "Microsoft .NET Framework 4.8 is now in this prefix.": "Microsoft .NET Framework 4.8 已加入此前缀。",
   "Minimize": "最小化",
   "Moved {path} to the trash. You can restore it from your file manager's Trash until you empty it.": "已把 {path} 移到回收站。在清空回收站之前，你都可以从文件管理器的回收站里还原。",
+  "A prefix for other programs is being set up. If you close Collider now, it stops partway, and you would need to set it up again.": "正在设置用于其他程序的前缀。现在关闭 Collider 会中途停止，之后需要重新设置。",
   "Neutron is being set up. If you close Collider now, setup stops partway.": "正在设置 Neutron。现在关闭 Collider 会让设置中途停止。",
   "Neutron is updating. If you close Collider now, the update stops partway.": "Neutron 正在更新。现在关闭 Collider 会让更新中途停止。",
   "Not checked — hit Refresh": "尚未检查——点「刷新」",

@@ -394,10 +394,10 @@ pub fn programs_prefix_target() -> anyhow::Result<Value> {
     run_json(&["prefix", "create", "--dry-run"]).map_err(|e| needs_prefix_commands(e, "create"))
 }
 
-/// `neutron prefix create`: a new, empty prefix for other Windows programs, provisioned like an Adobe prefix and
+/// `neutron prefix create PATH`: a new, empty prefix for other Windows programs, provisioned like an Adobe prefix and
 /// recorded in `prefix list`. Streams provision's progress events; the result carries the new prefix's path.
-pub fn create_prefix_stream(on_event: impl FnMut(Value)) -> anyhow::Result<Value> {
-    run_stream(&["prefix", "create"], on_event).map_err(|e| needs_prefix_commands(e, "create"))
+pub fn create_prefix_stream(path: &str, on_event: impl FnMut(Value)) -> anyhow::Result<Value> {
+    run_stream(&["prefix", "create", path], on_event).map_err(|e| needs_prefix_commands(e, "create"))
 }
 
 /// `neutron prefix winecfg|regedit <prefix>`: Wine's configuration or registry editor, started by the CLI the way it
