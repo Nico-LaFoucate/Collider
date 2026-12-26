@@ -260,3 +260,17 @@ test("closing Collider asks first while a prefix for other programs is being set
   assert.deepEqual(c.busyJobs(), []);
   assert.equal(c.prefix, B);
 });
+
+test("a note from the engine shows in the provision's progress and keeps the bar", async () => {
+  // `neutron prefix provision`: "Still working. ..." two minutes into a slow first Wine start.
+  const { c } = await start(["runProvision", "provProgress", "provisioning"]);
+  const done = deferred();
+  let say;
+  fake.on.provisionPrefix = (_p, onEvent) => { say = onEvent; return done.promise; };
+  const run = c.runProvision(A); await settle();
+  say({ event: "progress", stage: "init", pct: 5, msg: "initialising the wine prefix" });
+  say({ event: "note", stage: "init", msg: "Still working." });
+  assert.deepEqual([c.provProgress.pct, c.provProgress.msg], [5, "Still working."]);
+  done.resolve({ ok: true }); await run;
+  assert.equal(c.provisioning, null);
+});

@@ -5,14 +5,19 @@
   // color via --acrgb. Wired to the generic per-app command surface.
   import { launchApp, isAppAlive, cleanExitApp, forceQuitApp, adoptApp, currentStepApp } from "$lib/api.js";
   import { onDestroy, onMount } from "svelte";
+  import LogWindow from "$lib/LogWindow.svelte";
   import { upd, outcomeFor } from "$lib/updates.svelte.js";
   import { cardView, pickRow } from "$lib/updates-logic.js";
+  import { removableRow, removeVersion } from "$lib/app-remove.js";
+  import { placeMenu } from "$lib/menu-place.js";
 
   // app = { id, name, accent, export, installed }; info = shared prefix info.
   // neutronBusy: a Neutron update is running (Adobe updates wait for it).
   // onupdate(action, row): the user clicked the update button; the page opens the dialog.
   // onexit(): the app was closed, so what is open in the prefix changed.
-  let { app, prefix, info = null, neutronBusy = false, onupdate = null, onexit = null } = $props();
+  // onremove(row, version): the user chose "Remove…"; the page opens the confirmation (RemoveDialog).
+  // row: the list view, one slim row instead of a tile. Same component, so switching views keeps the launch state.
+  let { app, prefix, info = null, neutronBusy = false, row = false, onupdate = null, onexit = null, onremove = null } = $props();
 
   // Adobe-style 2-letter badge; fall back to the first two name letters.
   const BADGES = { premiere: "Pr", photoshop: "Ps", lightroom: "Lr", lightroomcc: "Lr",
@@ -35,6 +40,12 @@
   let menuOpen = $state(false);
   let pollTimer = null;
   let gone = false;    // this card is no longer on screen
+  // "Launch with log…" (LogWindow): mounted from the menu item until closed after the app ends; hidden, it keeps
+  // collecting. logLive: its launch is starting or running.
+  let logOpen = $state(false);
+  let logHidden = $state(false);
+  let logLive = $state(false);
+  let logKey = $state(0);            // a new window (fresh text) for each "Launch with log…" after the last one ended
 
   const running = $derived(step.step === "Running");
   const failed = $derived(step.step === "Failed");
@@ -136,13 +147,84 @@
   }
 
   // Clicking while Running toggles the force-quit menu (Running is a status).
-  function onButtonClick() { if (running) menuOpen = !menuOpen; else onLaunch(); }
+  function onButtonClick() { if (running) toggleMenu(primaryEl); else onLaunch(); }
+
+  function openLogWindow() {
+    menuOpen = false;
+    if (!logLive) logKey++;
+    logOpen = true; logHidden = false;
+  }
+  // The log launch started the app: supervise its pid as a plain launch's (Running, liveness poll, Force quit).
+  function onLogLaunched(pid) {
+    busy = false; action = null; handledPid = pid;
+    adoptApp(app.id, prefix, pid)
+      .then((s) => { if (s.step === "Running") { step = s; startPolling(); } })
+      .catch((e) => { error = String(e); });
+  }
+
+  // "Remove…" (Neutron Discussion #73): offered on an Adobe app card when Mud Hut lists this install
+  // and could remove it (app-remove.js); never on a program card. Mud Hut does the removal.
+  const removeRow = $derived(onremove ? removableRow(app, upd.prefixes[prefix]?.apps) : null);
+  function openRemove() {
+    menuOpen = false;
+    if (removeRow) onremove?.(removeRow, removeVersion(upd.prefixes[prefix]?.apps, removeRow));
+  }
+
+  // The menu opens from the ▾ button, the Running button, or a right-click anywhere on the card
+  // (what a tester tried first). Selectable text keeps the desktop's own menu (Copy). It opens
+  // only when its button could: not while launching, updating or streaming a log.
+  const menuBlocked = $derived(!running && (busy || launchLocked || logLive));
+  function onContextMenu(e) {
+    if (e.target?.closest?.(".sel, input, textarea, code")) return;
+    e.preventDefault();
+    if (menuBlocked) return;
+    menuAnchor = { kind: "point", x: e.clientX, y: e.clientY };
+    menuOpen = true;
+  }
+  // Where it opens (menu-place.js): below the button it came from, or at the pointer for a right-click; inside the
+  // window and clear of the card's title row, so the app's name and icon stay visible. It is measured hidden first.
+  let menuAnchor = $state(null);     // { kind: "button", el } | { kind: "point", x, y }
+  let menuPos = $state(null);        // { left, top } in window coordinates
+  function toggleMenu(el) {
+    if (menuOpen) { menuOpen = false; return; }
+    menuAnchor = { kind: "button", el };
+    menuOpen = true;
+  }
+  $effect(() => {
+    if (!menuOpen || !menuEl || !menuAnchor) { menuPos = null; return; }
+    const m = menuEl.getBoundingClientRect();
+    const a = menuAnchor.kind === "button"
+      ? { kind: "button", rect: menuAnchor.el.getBoundingClientRect() } : menuAnchor;
+    menuPos = placeMenu({ anchor: a, menu: { width: m.width, height: m.height },
+                          view: { width: window.innerWidth, height: window.innerHeight },
+                          avoid: headEl?.getBoundingClientRect() ?? null });
+  });
+  // A click (or right-click) anywhere else closes it; so do scrolling and resizing, which would leave it behind.
+  let menuEl = $state(null), moreEl = $state(null), primaryEl = $state(null), headEl = $state(null);
+  function onWindowPointerDown(e) {
+    if (!menuOpen) return;
+    if ([menuEl, moreEl, primaryEl].some((el) => el?.contains(e.target))) return;
+    menuOpen = false;
+  }
+  function onWindowKeydown(e) { if (menuOpen && e.key === "Escape") menuOpen = false; }
+  $effect(() => {
+    if (!menuOpen) return;
+    const close = (e) => { if (!menuEl?.contains(e.target)) menuOpen = false; };
+    const closeAll = () => (menuOpen = false);
+    document.addEventListener("scroll", close, true);
+    window.addEventListener("resize", closeAll);
+    return () => { document.removeEventListener("scroll", close, true); window.removeEventListener("resize", closeAll); };
+  });
+
+  const menuStyle = $derived(menuPos ? `left: ${menuPos.left}px; top: ${menuPos.top}px;` : "visibility: hidden;");
 
   onDestroy(() => { gone = true; stopPolling(); });
 </script>
 
-<article class="card" style="--acrgb: {acrgb}; --ac: {app.accent};">
-  <div class="card-head">
+<svelte:window onpointerdown={onWindowPointerDown} onkeydown={onWindowKeydown} />
+
+<article class="card" class:row style="--acrgb: {acrgb}; --ac: {app.accent};" oncontextmenu={onContextMenu}>
+  <div class="card-head" bind:this={headEl}>
     {#if app.icon}
       <img class="badge-img" src={app.icon} alt={app.name} />
     {:else}
@@ -159,26 +241,26 @@
     {#if info}
       <!-- `valid` only says the prefix exists (drive_c and a user folder); health is doctor's,
            in the sidebar. -->
-      <span class="pill {info.valid ? 'ok' : 'bad'}">{info.valid ? $tr("Prefix valid") : $tr("Invalid prefix")}</span>
+      <span class="pill {info.valid ? 'ok quiet' : 'bad'}">{info.valid ? $tr("Prefix valid") : $tr("Invalid prefix")}</span>
       <!-- The display-fix state comes from Premiere's own preferences file, so it means nothing
            on any other card. Not applied yet is normal before Premiere's first launch: the fix
            is applied before every launch, so this is not a warning. Premiere 2026 has no fix to
            apply (it runs on Adobe's own DirectX display): the CLI sends display_fix_needed false
            and there is no pill. -->
       {#if app.id === "premiere" && info.display_fix_needed !== false}
-        <span class="pill {info.display_fix_applied ? 'ok' : ''}"
+        <span class="pill quiet {info.display_fix_applied ? 'ok' : ''}"
               title={$tr('Applied automatically before Premiere launches')}>{info.display_fix_applied ? $tr("Display fix") : $tr("Display fix pending")}</span>
       {/if}
     {:else}
-      <span class="pill">{$tr('Not checked')}</span>
+      <span class="pill quiet">{$tr('Not checked')}</span>
     {/if}
     {#each uv.pills as p}
-      <span class="pill {p.cls}" title={p.title ?? ""}>{p.text}</span>
+      <span class="pill {p.cls}" title={p.title ?? ""}>{row ? p.short ?? p.text : p.text}</span>
     {/each}
     {#if running}
       {#if step.detail?.display}
         {#if step.detail.display === "wayland"}
-          <span class="pill ok">Wayland</span>
+          <span class="pill ok quiet">Wayland</span>
         {:else if step.detail.display === "x11"}
           <span class="pill warn">X11</span>
         {/if}
@@ -210,18 +292,34 @@
 
   <div class="actions">
     <div class="launch-wrap">
-      <button class="primary {buttonClass}" class:locked={launchLocked} onclick={onButtonClick}
+      <button class="primary {buttonClass}" class:locked={launchLocked} onclick={onButtonClick} bind:this={primaryEl}
               disabled={busy || launchLocked} title={launchLocked ? uv.launchLock : ""}>
         {#if running}<span class="run-dot"></span>{/if}
         <span class="btn-label">{buttonLabel}</span>
         {#if busy}<span class="progress" style="width: {progress * 100}%"></span>{/if}
       </button>
       {#if running && menuOpen}
-        <div class="menu">
+        <div class="menu" bind:this={menuEl} style={menuStyle}>
+          {#if logOpen && logHidden}
+            <button class="menu-item" onclick={() => { menuOpen = false; logHidden = false; }}>{$tr("Show log")}</button>
+          {/if}
           <button class="menu-item danger" onclick={onForceQuit}>{$tr("Force quit {name}", { name: app.name })}</button>
+        </div>
+      {:else if !running && menuOpen}
+        <div class="menu" bind:this={menuEl} style={menuStyle}>
+          <button class="menu-item" onclick={openLogWindow}>{$tr("Launch with log…")}</button>
+          {#if removeRow}
+            <button class="menu-item danger" onclick={openRemove}>{$tr("Remove…")}</button>
+          {/if}
         </div>
       {/if}
     </div>
+    {#if row || !running}
+      <!-- In the list it is always there, so Launch keeps its size and place when it turns into Running, in line with the
+           other rows; it then opens the Running menu. On a tile Running takes the whole width, as before. -->
+      <button class="more-btn" title={$tr("More options")} aria-label={$tr("More options")} bind:this={moreEl}
+              disabled={menuBlocked} onclick={() => toggleMenu(moreEl)}>▾</button>
+    {/if}
     {#if uv.button}
       <button class="update-btn" disabled={uv.button.disabled}
               title={uv.button.reason ?? ""}
@@ -234,6 +332,16 @@
   {/if}
   {#if reasonNote}
     <div class="card-note">{reasonNote}</div>
+  {/if}
+  {#if logOpen}
+    {#key logKey}
+    <LogWindow {app} {prefix} hidden={logHidden}
+               onstart={() => { logLive = true; busy = true; action = "launch"; error = null; }}
+               onlaunched={onLogLaunched}
+               onended={() => { logLive = false; busy = false; action = null; logHidden = false; }}
+               onhide={() => (logHidden = true)}
+               onclose={() => { logOpen = false; logHidden = false; }} />
+    {/key}
   {/if}
 </article>
 
@@ -277,7 +385,8 @@
   .primary.failed { background: rgba(239,159,39,0.85); }
   .run-dot { width: 7px; height: 7px; border-radius: 50%; background: #3ce08c; animation: pulse 1.6s infinite; z-index: 1; }
 
-  .menu { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); background: #1a1a20; border: 1px solid rgba(255,255,255,0.1); border-radius: 9px; padding: 4px; z-index: 10; box-shadow: 0 8px 24px -8px rgba(0,0,0,0.7); }
+  /* Placed in window coordinates by menu-place.js (left/top set inline); hidden until measured. */
+  .menu { position: fixed; left: 0; top: 0; min-width: 170px; width: max-content; max-width: calc(100vw - 16px); box-sizing: border-box; background: #1a1a20; border: 1px solid rgba(255,255,255,0.1); border-radius: 9px; padding: 4px; z-index: 10; box-shadow: 0 8px 24px -8px rgba(0,0,0,0.7); }
   .menu-item { width: 100%; padding: 8px 10px; border-radius: 6px; border: none; background: transparent; color: #e8e8ec; font-size: 12px; text-align: left; cursor: pointer; }
   .menu-item:hover { background: rgba(255,255,255,0.06); }
   .menu-item.danger { color: #ff9b9b; }
@@ -303,6 +412,37 @@
                 border: 1px solid rgba(239,159,39,0.35); background: rgba(239,159,39,0.12); color: #f2c374; }
   .update-btn:hover:not(:disabled) { background: rgba(239,159,39,0.2); }
   .update-btn:disabled { opacity: 0.5; cursor: default; }
+  /* The menu beside Launch ("Launch with log…", "Remove…"): the update button's geometry, neutral like a ghost button. */
+  .more-btn { flex-shrink: 0; padding: 8px 11px; border-radius: 9px; cursor: pointer; font-size: 12.5px;
+              border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.05); color: #e8e8ec; }
+  .more-btn:hover:not(:disabled) { background: rgba(255,255,255,0.1); }
+  .more-btn:disabled { opacity: 0.5; cursor: default; }
+
+  /* The list view (`row`): icon, name, version, update, Launch and ▾ on one line; anything longer (progress, notes, errors)
+     goes on its own line below. Launch has a fixed width and ▾ is always there, so the buttons line up in every row and
+     stay put when an app starts. Pills that only say all is well (.quiet) are left out. */
+  .card.row { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(0, auto) auto; column-gap: 12px; align-items: center;
+              padding: 8px 10px 8px 12px; border: none; border-radius: 0; background: none; }
+  .card.row:hover { background: rgba(var(--acrgb),0.07); }
+  .card.row + :global(.card.row) { border-top: 1px solid rgba(255,255,255,0.05); }
+  .card.row > * { grid-column: 1 / -1; }
+  .card.row > .card-head { grid-row: 1; grid-column: 1; margin: 0; gap: 12px; min-width: 0; }
+  .card.row > .pills { grid-row: 1; grid-column: 2; margin: 0; justify-content: flex-end; }
+  .card.row > .actions { grid-row: 1; grid-column: 3; }
+  .card.row .pill.quiet { display: none; }
+  .card.row .badge-img, .card.row .badge { width: 30px; height: 30px; border-radius: 7px; }
+  .card.row .badge { font-size: 12px; }
+  .card.row .head-text { display: flex; align-items: baseline; gap: 10px; }
+  .card.row .app-name { font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card.row .app-ver { flex-shrink: 1000; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }   /* the name keeps its room longest */
+  /* width, not flex-basis: WebKit sizes the column from the label otherwise, so it was too narrow and moved with the label. */
+  .card.row .launch-wrap { flex: none; width: 96px; }
+  .card.row .more-btn { flex: none; }
+  .card.row .primary { padding: 7px 0; font-size: 12px; border-radius: 8px; }
+  .card.row .more-btn { width: 30px; padding: 6px 0; font-size: 12px; border-radius: 8px; }
+  .card.row .update-btn { order: -1; padding: 6px 11px; font-size: 12px; border-radius: 8px; }
+  .card.row > .upd, .card.row > .card-note, .card.row > .card-err { margin: 6px 0 2px; }
+  .card.row > .card-log { margin: 0 0 2px; }
 
   @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
 </style>

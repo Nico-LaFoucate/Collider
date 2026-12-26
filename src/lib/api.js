@@ -95,7 +95,8 @@ export async function doctor(prefix = null) {
   return await invoke("doctor", { prefix });
 }
 
-/** Plugins tab: `neutron plugins list` for a prefix -- {extensions, shared, vst3, programs, apps}. */
+/** Plugins tab: `neutron plugins list` for a prefix -- {extensions, uxp, shared, vst3, programs, apps}, and
+ *  `items` (each one with the id pluginsRemove takes) from a CLI that can remove them. */
 export async function pluginsList(prefix) {
   return await invoke("plugins_list", { prefix });
 }
@@ -109,6 +110,13 @@ export async function pluginsFolders(prefix) {
  *  `app` names the app a script (.jsx/.jsxbin) is for. Waits for a vendor installer to finish. */
 export async function pluginsInstall(prefix, files, app = null) {
   return await invoke("plugins_install", { prefix, files, app });
+}
+
+/** Remove one plugin or vendor's program (`neutron plugins remove`): `id` from the `items` of pluginsList. Resolves
+ *  to the CLI's answer, a refusal too ({ok: false, reason, installed_by?, running?}). `dryRun`: the same checks, and
+ *  nothing changes ({ok, dry_run, action: "trash" | "uninstall", ...}). Waits for an uninstaller to finish. */
+export async function pluginsRemove(prefix, id, dryRun = false) {
+  return await invoke("plugins_remove", { prefix, id, dryRun });
 }
 
 /** Show a folder inside a prefix in the file manager (created first if it does not exist yet). */
@@ -181,6 +189,21 @@ export async function isAppAlive(appId, prefix) {
  *  force-quit and clean-exit work exactly as for an app Collider launched itself. */
 export async function adoptApp(appId, prefix, pid) {
   return await invoke("adopt_app", { appId, prefix, pid });
+}
+
+/** "Launch with log…": launch an app with its output streamed until it closes (`neutron launch --console`,
+ *  `--debug <channels>` when given). onEvent receives {event:"launched", pid, winedebug, ...} once it started,
+ *  {event:"output", lines:[...]} batches, {event:"note", msg}; resolves with the terminal
+ *  {event:"result", exited, exit_code} when the app has closed. Nothing is written to disk. */
+export async function launchAppWithLog(appId, prefix, channels, onEvent) {
+  const channel = new Channel();
+  channel.onmessage = (ev) => onEvent?.(ev);
+  return await invoke("launch_app_with_log", { appId, prefix, channels: channels || null, onEvent: channel });
+}
+
+/** Write text to a file the user chose in the save dialog. */
+export async function saveTextFile(path, text) {
+  return await invoke("save_text_file", { path, text });
 }
 
 /** Auto-detected clean exit for `appId` in `prefix` (user closed it). Resets to idle. */
@@ -317,6 +340,19 @@ export async function updateAdobeApps({ prefix, apps, to = null, allowUnverified
   const channel = new Channel();
   channel.onmessage = (ev) => onEvent?.(ev);
   return await invoke("update_adobe_apps", { prefix, apps, to, allowUnverified, noSnapshot, onEvent: channel });
+}
+
+/** "Remove…" in an app's menu: remove one Adobe app from `prefix` with Adobe's own uninstaller
+ *  (`mudhut remove`), streaming progress ({stage, pct, msg}) and note events to `onEvent`. `dryRun`:
+ *  only what Mud Hut would remove ({ok, dry_run, would_remove:{version, year, dir}, settings_kept}),
+ *  nothing changes. `version`: the card's year, when more than one version is installed. Resolves
+ *  with Mud Hut's terminal object as data: the result ({ok, removed:[{version, year, left_in_place}],
+ *  settings_kept, provisioned}) or the error ({ok:false, code, exit, message, apps_running,
+ *  prefix_changed}). Rejects only when Mud Hut could not run or said nothing. */
+export async function removeAdobeApp({ app, prefix, version = null, dryRun = false, onEvent }) {
+  const channel = new Channel();
+  channel.onmessage = (ev) => onEvent?.(ev);
+  return await invoke("remove_adobe_app", { app, prefix, version, dryRun, onEvent: channel });
 }
 
 /** Open a link (https: or mailto:) in the desktop's browser or mail app. Goes through Rust so the

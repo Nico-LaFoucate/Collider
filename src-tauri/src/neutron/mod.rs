@@ -104,6 +104,32 @@ fn run_json_status(args: &[&str]) -> anyhow::Result<Value> {
 }
 
 fn run_json_inner(args: &[&str], nonzero_is_failure: bool) -> anyhow::Result<Value> {
+    let (code, json) = run_json_verdict(args)?;
+    match code {
+        Some(0) => Ok(json),
+        Some(code) => {
+            // Exit codes (stable, finalized in the handoff):
+            //   1 generic | 2 bad prefix | 3 Premiere running
+            //   4 dependency missing OR feature not available in v0
+            let reason = json.get("reason").and_then(|r| r.as_str());
+            // A status-carrying exit code with a real payload is not a failure — see
+            // run_json_status.
+            if !nonzero_is_failure && reason.is_none() {
+                return Ok(json);
+            }
+            Err(NeutronError {
+                code,
+                reason: reason.unwrap_or("unknown neutron failure").to_string(),
+            }
+            .into())
+        }
+        None => Err(anyhow!("neutron terminated by signal")),
+    }
+}
+
+/// The CLI's exit code and its JSON object, whatever the code says: for a command whose refusal carries more than a
+/// reason (`plugins remove` names the program a plugin belongs to).
+fn run_json_verdict(args: &[&str]) -> anyhow::Result<(Option<i32>, Value)> {
     let output = clean_command()
         .arg("--json")
         .args(args)
@@ -129,26 +155,7 @@ fn run_json_inner(args: &[&str], nonzero_is_failure: bool) -> anyhow::Result<Val
         }
     };
 
-    match output.status.code() {
-        Some(0) => Ok(json),
-        Some(code) => {
-            // Exit codes (stable, finalized in the handoff):
-            //   1 generic | 2 bad prefix | 3 Premiere running
-            //   4 dependency missing OR feature not available in v0
-            let reason = json.get("reason").and_then(|r| r.as_str());
-            // A status-carrying exit code with a real payload is not a failure — see
-            // run_json_status.
-            if !nonzero_is_failure && reason.is_none() {
-                return Ok(json);
-            }
-            Err(NeutronError {
-                code,
-                reason: reason.unwrap_or("unknown neutron failure").to_string(),
-            }
-            .into())
-        }
-        None => Err(anyhow!("neutron terminated by signal")),
-    }
+    Ok((output.status.code(), json))
 }
 
 /// Result of a launch: the PID to supervise, plus the engine's reported display
@@ -190,6 +197,41 @@ pub fn launch_app(
         pid: pid_from(&v)?,
         display: v.get("display").and_then(|d| d.as_str()).unwrap_or("unknown").to_string(),
         neutron_wine: v.get("neutron_wine").and_then(|n| n.as_bool()).unwrap_or(false),
+    })
+}
+
+/// Launch an app (or a program) with its output shown live: `neutron --json --progress launch <app> --prefix <p>
+/// --console [--debug <channels>] [--scale <s>]`. Blocks until the app closes. The CLI streams NDJSON events:
+/// `{event:"launched", pid, display, neutron_wine, log, winedebug}` once it started (the pid is supervised as a plain
+/// launch's, by adopting it), `{event:"output", lines:[...]}` batches, `{event:"note", msg}`, and the terminal
+/// `{event:"result", exited, exit_code}` (or `detached`). Nothing is written to disk: no `--log` is passed.
+///
+/// ⚠️ The reader must keep reading to the end even when nobody shows the lines any more: the app writes into the
+/// CLI's pipe and the CLI into ours, and a full pipe would stall the app on its next write. run_stream reads to EOF.
+pub fn launch_console_stream(
+    app_id: &str,
+    prefix: &str,
+    channels: Option<&str>,
+    scale: Option<f64>,
+    on_event: impl FnMut(Value),
+) -> anyhow::Result<Value> {
+    let scale_str: String;
+    let mut args = vec!["launch", app_id, "--prefix", prefix, "--console"];
+    if let Some(c) = channels.map(str::trim).filter(|c| !c.is_empty()) {
+        args.push("--debug");
+        args.push(c);
+    }
+    if let Some(s) = scale {
+        scale_str = format!("{s}");
+        args.push("--scale");
+        args.push(&scale_str);
+    }
+    run_stream(&args, on_event).map_err(|e| {
+        if e.to_string().contains("unrecognized arguments: --console") {
+            anyhow!("This needs a newer Neutron. Update Neutron in Preferences, then try again.")
+        } else {
+            e
+        }
     })
 }
 
@@ -309,7 +351,8 @@ fn needs_plugins_cli(e: anyhow::Error) -> anyhow::Error {
 
 /// Plugins tab: what third-party plugins a prefix holds (`neutron plugins list`), verbatim:
 /// `{extensions: [{id, name, version, path}], shared: [names], vst3: [names],
-///   programs: [{name, publisher, version}], apps: {app_id: {plugins, scripts}}}`.
+///   programs: [{name, publisher, version}], apps: {app_id: {plugins, scripts}}}`, and from a CLI that can
+/// remove them `items: [{id, kind, name, version, path, app?}]`.
 pub fn plugins_list(prefix: &str) -> anyhow::Result<Value> {
     run_json(&["plugins", "list", "--prefix", prefix]).map_err(needs_plugins_cli)
 }
@@ -331,6 +374,18 @@ pub fn plugins_install(prefix: &str, files: &[String], app: Option<&str>) -> any
     }
     args.extend(files.iter().map(String::as_str));
     run_json_status(&args).map_err(needs_plugins_cli)
+}
+
+/// Remove one plugin or vendor's program (`neutron plugins remove`): `id` is the item's in `plugins list`. The answer
+/// comes back as the CLI gives it, a refusal too: `{ok: false, reason, installed_by?, running?}`. Collider offers this
+/// only when the list has `items`, so the CLI knows the command.
+pub fn plugins_remove(prefix: &str, id: &str, dry_run: bool) -> anyhow::Result<Value> {
+    let mut args = vec!["plugins", "remove", "--prefix", prefix];
+    if dry_run {
+        args.push("--dry-run");
+    }
+    args.extend(["--", id]);
+    Ok(run_json_verdict(&args)?.1)
 }
 
 /// All apps tab: run a program's installer in the prefix (`neutron programs install`). The engine waits for the

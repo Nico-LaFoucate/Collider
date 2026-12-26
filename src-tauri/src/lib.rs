@@ -35,6 +35,7 @@ pub fn run() {
             commands::plugins_list,
             commands::plugins_folders,
             commands::plugins_install,
+            commands::plugins_remove,
             commands::programs_install,
             commands::programs_dotnet,
             commands::open_prefix_folder,
@@ -45,6 +46,8 @@ pub fn run() {
             commands::list_apps,
             commands::launch_app,
             commands::adopt_app,
+            commands::launch_app_with_log,
+            commands::save_text_file,
             commands::is_app_alive,
             commands::clean_exit_app,
             commands::force_quit_app,
@@ -68,6 +71,7 @@ pub fn run() {
             // Adobe app updates (Mud Hut check-updates / update)
             commands::check_adobe_updates,
             commands::update_adobe_apps,
+            commands::remove_adobe_app,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Collider");

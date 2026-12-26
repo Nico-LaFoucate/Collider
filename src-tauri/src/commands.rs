@@ -316,6 +316,13 @@ pub async fn plugins_install(prefix: String, files: Vec<String>, app: Option<Str
     off_main(move || crate::neutron::plugins_install(&prefix, &files, app.as_deref()).map_err(estr)).await
 }
 
+/// Plugins tab: remove one plugin (to the trash) or a vendor's program (its own uninstaller), or with `dry_run` only
+/// say what would happen; the engine's answer comes back verbatim, a refusal too.
+#[tauri::command]
+pub async fn plugins_remove(prefix: String, id: String, dry_run: bool) -> Result<Value, String> {
+    off_main(move || crate::neutron::plugins_remove(&prefix, &id, dry_run).map_err(estr)).await
+}
+
 /// All apps tab: install a Windows program into the prefix; waits for its installer to finish.
 #[tauri::command]
 pub async fn programs_install(prefix: String, file: String) -> Result<Value, String> {
@@ -371,6 +378,40 @@ pub async fn launch_app(
     project: Option<String>,
 ) -> Result<LaunchStep, String> {
     launch_off_main(state.sessions.clone(), app_id, prefix, project).await
+}
+
+/// "Launch with log…": launch `app_id` in `prefix` with its output streamed to `on_event` until it closes
+/// (`neutron launch --console`, optionally `--debug <channels>`). The same steps before the launch as launch_app
+/// (display fix and decoration, best-effort; the primary monitor's scale). The page adopts the pid from the
+/// `launched` event, so the card shows Running and Force quit works as for a plain launch. Resolves with the
+/// CLI's `result` when the app has closed. Nothing is written to disk here.
+#[tauri::command]
+pub async fn launch_app_with_log(
+    app_id: String,
+    prefix: String,
+    channels: Option<String>,
+    on_event: tauri::ipc::Channel<Value>,
+) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Err(e) = crate::neutron::apply_display_fix(&prefix) {
+            eprintln!("[collider] display fix skipped: {e}");
+        }
+        let _ = crate::core::decoration::apply(&prefix);
+        let scale = crate::core::settings::effective_scale();
+        crate::neutron::launch_console_stream(&app_id, &prefix, channels.as_deref(), scale, |ev| {
+            let _ = on_event.send(ev);
+        })
+        .map_err(estr)
+    })
+    .await
+    .map_err(estr)?
+}
+
+/// Write `text` to `path`, a file the user picked in the save dialog ("Save log…" in the log window). The only
+/// place a launch's log reaches the disk from Collider.
+#[tauri::command]
+pub async fn save_text_file(path: String, text: String) -> Result<(), String> {
+    off_main(move || std::fs::write(&path, text).map_err(|e| format!("could not save {path}: {e}"))).await
 }
 
 /// Adopt an already-running app (started from the application menu, or left over from a previous
@@ -648,6 +689,31 @@ pub async fn install_app(
     };
     tauri::async_runtime::spawn_blocking(move || {
         crate::mudhut::install_stream(&app, &method, &prefix, source.as_deref(), &opts, |ev| {
+            let _ = on_event.send(ev);
+        })
+        .map_err(estr)
+    })
+    .await
+    .map_err(estr)?
+}
+
+/// "Remove…" in an app's menu: remove one Adobe app from `prefix` with Adobe's own uninstaller
+/// (`mudhut remove`, see mudhut::remove_stream), streaming its events to `on_event`. The dialog
+/// calls it first with `dry_run` (what Mud Hut would remove, nothing changes), then without it
+/// once the user confirms. `version`: the year of the card's install, passed when Mud Hut lists
+/// more than one installed version of the app. Resolves with Mud Hut's terminal object as data
+/// (`result`, or `error` with `ok:false`: refused because an app is open, a copy without Adobe's
+/// records, ...); rejects only when Mud Hut could not run or said nothing.
+#[tauri::command]
+pub async fn remove_adobe_app(
+    app: String,
+    prefix: String,
+    version: Option<String>,
+    dry_run: bool,
+    on_event: tauri::ipc::Channel<Value>,
+) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::mudhut::remove_stream(&app, &prefix, version.as_deref(), dry_run, |ev| {
             let _ = on_event.send(ev);
         })
         .map_err(estr)
