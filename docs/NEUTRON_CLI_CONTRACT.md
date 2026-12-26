@@ -25,6 +25,10 @@ evolve. (Historical: the first version's commands wrapped the existing launcher 
 >   "finalized — safe to integrate against"; that was **wrong**.
 > - **`teardown --app <id> --if-exited`** — what Collider runs after an app has closed by itself: ends
 >   only what the app left running, and nothing (exit 3) when it is open again or being opened.
+> - **`teardown` while the prefix is being set up or updated** — closes nothing: `ok:false`, `setup_running:true`,
+>   `reason`, exit 3, also with `--app` and `--if-exited`. `--force` (Force quit) ends it anyway.
+> - **`note` events in a provision's progress** — `{"event":"note","stage":"init","msg":...}` once, when the first
+>   Wine start takes longer than 2 minutes (the limit is 10). Show `msg`; there is no `pct`.
 > - **`apps`: a program's `own_exe`** — `false` when `pid` only runs from the program's folder: the
 >   program its launcher entry started, or a helper it left behind. `null` when nothing runs.
 > - **New: `teardown --app <id> --prefix <p>`** — closes ONE app, leaving the prefix's other apps
