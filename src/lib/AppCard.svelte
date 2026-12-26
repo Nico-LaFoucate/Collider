@@ -5,7 +5,8 @@
   // color via --acrgb. Wired to the generic per-app command surface.
   import { launchApp, isAppAlive, cleanExitApp, forceQuitApp, adoptApp, currentStepApp } from "$lib/api.js";
   import { onDestroy, onMount } from "svelte";
-  import LogWindow from "$lib/LogWindow.svelte";
+  import { logs, openLogFor } from "$lib/logs.svelte.js";
+  import { logFor, showLog } from "$lib/log-sessions.js";
   import { upd, outcomeFor } from "$lib/updates.svelte.js";
   import { cardView, pickRow } from "$lib/updates-logic.js";
   import { removableRow, removeVersion } from "$lib/app-remove.js";
@@ -35,17 +36,16 @@
 
   // --- per-app launch state ---
   let step = $state({ step: "Idle" });
-  let busy = $state(false);
+  let acting = $state(false);          // this card's own launch or quit is under way
   let error = $state(null);
   let menuOpen = $state(false);
   let pollTimer = null;
   let gone = false;    // this card is no longer on screen
-  // "Launch with log…" (LogWindow): mounted from the menu item until closed after the app ends; hidden, it keeps
-  // collecting. logLive: its launch is starting or running.
-  let logOpen = $state(false);
-  let logHidden = $state(false);
-  let logLive = $state(false);
-  let logKey = $state(0);            // a new window (fresh text) for each "Launch with log…" after the last one ended
+  // "Launch with log…": its window belongs to the page (logs.svelte.js), so it survives a visit to another tab. This
+  // card only reads it. logLive: its launch is starting or running.
+  const log = $derived(logFor(logs.list, prefix, app.id));
+  const logLive = $derived(!!log?.live);
+  const busy = $derived(acting || (logLive && !log.pid));
 
   const running = $derived(step.step === "Running");
   const failed = $derived(step.step === "Failed");
@@ -109,13 +109,13 @@
   });
 
   async function onLaunch() {
-    busy = true; action = "launch"; error = null;
+    acting = true; action = "launch"; error = null;
     try {
       step = await launchApp(app.id, prefix, null);
       if (step.step === "Failed") error = `${step.detail.at}: ${step.detail.reason}`;
       else if (step.step === "Running") startPolling();
     } catch (e) { error = String(e); }
-    finally { busy = false; action = null; }
+    finally { acting = false; action = null; }
   }
 
   // While Running, poll liveness; on exit, auto clean-exit (stop daemon, reset). It answers Running
@@ -137,13 +137,13 @@
   function stopPolling() { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } }
 
   async function onForceQuit() {
-    menuOpen = false; busy = true; action = "quit";
+    menuOpen = false; acting = true; action = "quit";
     // Claim the pid BEFORE quitting, so the adopt effect cannot resurrect it from a stale
     // list_apps snapshot while the process is on its way out.
     handledPid = app?.pid ?? step.detail?.premiere_pid ?? handledPid;
     try { stopPolling(); step = await forceQuitApp(app.id, prefix); }
     catch (e) { error = String(e); }
-    finally { busy = false; action = null; onexit?.(); }
+    finally { acting = false; action = null; onexit?.(); }
   }
 
   // Clicking while Running toggles the force-quit menu (Running is a status).
@@ -151,16 +151,18 @@
 
   function openLogWindow() {
     menuOpen = false;
-    if (!logLive) logKey++;
-    logOpen = true; logHidden = false;
+    openLogFor(app, prefix);
   }
   // The log launch started the app: supervise its pid as a plain launch's (Running, liveness poll, Force quit).
-  function onLogLaunched(pid) {
-    busy = false; action = null; handledPid = pid;
+  $effect(() => {
+    const pid = logLive ? log.pid : null;
+    if (!asked || !pid || pid === handledPid) return;
+    handledPid = pid; error = null;
+    if (step.step === "Running") return;      // the backend's session already said so (this card was rebuilt)
     adoptApp(app.id, prefix, pid)
       .then((s) => { if (s.step === "Running") { step = s; startPolling(); } })
       .catch((e) => { error = String(e); });
-  }
+  });
 
   // "Remove…" (Neutron Discussion #73): offered on an Adobe app card when Mud Hut lists this install
   // and could remove it (app-remove.js); never on a program card. Mud Hut does the removal.
@@ -300,8 +302,8 @@
       </button>
       {#if running && menuOpen}
         <div class="menu" bind:this={menuEl} style={menuStyle}>
-          {#if logOpen && logHidden}
-            <button class="menu-item" onclick={() => { menuOpen = false; logHidden = false; }}>{$tr("Show log")}</button>
+          {#if log?.hidden}
+            <button class="menu-item" onclick={() => { menuOpen = false; showLog(logs.list, log.id); }}>{$tr("Show log")}</button>
           {/if}
           <button class="menu-item danger" onclick={onForceQuit}>{$tr("Force quit {name}", { name: app.name })}</button>
         </div>
@@ -332,16 +334,6 @@
   {/if}
   {#if reasonNote}
     <div class="card-note">{reasonNote}</div>
-  {/if}
-  {#if logOpen}
-    {#key logKey}
-    <LogWindow {app} {prefix} hidden={logHidden}
-               onstart={() => { logLive = true; busy = true; action = "launch"; error = null; }}
-               onlaunched={onLogLaunched}
-               onended={() => { logLive = false; busy = false; action = null; logHidden = false; }}
-               onhide={() => (logHidden = true)}
-               onclose={() => { logOpen = false; logHidden = false; }} />
-    {/key}
   {/if}
 </article>
 

@@ -8,6 +8,7 @@
            selectPrefix, provisionPrefix, fontsCheck, fontsRepair, programsInstall, programsDotnet, chooseFolder,
            programsPrefixTarget, createProgramsPrefix, openPrefixTool, trashPrefix, forgetMissingPrefix } from "$lib/api.js";
   import AppCard from "$lib/AppCard.svelte";
+  import LogHost from "$lib/LogHost.svelte";
   import PrefixSwitcher from "$lib/PrefixSwitcher.svelte";
   import { shortPath } from "$lib/prefix-path.js";
   import { versionChoice, untestedOnlyChoice, mudHutTarget, newPrefixPath, UNTESTED_HELP } from "$lib/install-choice.js";
@@ -2069,6 +2070,8 @@
                   onremoved={() => { if (rmReq?.prefix === prefix) refresh(); }}
                   onclose={() => (rmReq = null)} />
   {/if}
+
+  <LogHost />
 
   {#if reportOpen}
     <ReportDialog prefix={prefixValid ? prefix : null} onclose={() => (reportOpen = false)} />

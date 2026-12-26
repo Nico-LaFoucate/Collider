@@ -542,6 +542,8 @@ export default {
   "Hide": "隐藏",
   "The first {n} lines were dropped to keep memory use down.": "为控制内存占用，已丢弃最早的 {n} 行。",
   "Show log": "显示日志",
+  "Show": "显示",
+  "Show everything plain Wine prints, including features it lacks (fixme)": "显示原版 Wine 输出的全部内容，包括它尚未实现的功能（fixme）",
   "Launch with log…": "带日志启动…",
   "More options": "更多选项",
 

@@ -2,19 +2,21 @@
   import { tr } from "$lib/i18n";
   // "Launch with log…" from an app's menu: launches the app with everything it and Wine print shown here while it
   // runs (`neutron launch --console`, `--debug <channels>` when given). The text stays in memory: nothing reaches the
-  // disk unless the user picks Save log…. Hiding the window while the app runs keeps collecting; the card's menu
-  // shows it again. Styles are ReportDialog's (rd-*), without the backdrop, so the rest of Collider stays usable.
+  // disk unless the user picks Save log…. Hiding the window while the app runs keeps collecting; its bar
+  // (LogHost) and the card's menu show it again. Styles are ReportDialog's (rd-*), without the backdrop, so the rest of Collider stays usable.
   import { onDestroy, tick } from "svelte";
   import { save } from "@tauri-apps/plugin-dialog";
   import { homeDir, join } from "@tauri-apps/api/path";
   import { launchAppWithLog, saveTextFile } from "$lib/api.js";
+  import { logChannels } from "$lib/log-sessions.js";
   import { createLogBuffer, appendLines, tailText, fullText, logFileName } from "$lib/log-buffer.js";
 
-  // app = {id, name}; hidden: the card hid the window (it keeps collecting); onlaunched(pid): the app started, so the
+  // app = {id, name}; hidden: only its bar shows (it keeps collecting); onlaunched(pid): the app started, so the
   // card supervises it; onstart(): Launch was clicked; onended(): the launch ended (the app closed, or it failed); onhide(): Hide while it runs; onclose(): Close after it ended.
   let { app, prefix, hidden = false, onstart = null, onlaunched = null, onended = null, onhide = null, onclose = null } = $props();
 
   let channels = $state("");
+  let fixme = $state(false);
   let phase = $state("ready");       // ready | starting | running | ended | failed
   let error = $state(null);
   let exitCode = $state(null);
@@ -52,7 +54,7 @@
     phase = "starting"; error = null;
     onstart?.();
     try {
-      const result = await launchAppWithLog(app.id, prefix, channels.trim(), (ev) => {
+      const result = await launchAppWithLog(app.id, prefix, logChannels(channels, fixme), (ev) => {
         if (ev.event === "output") { appendLines(buf, ev.lines); redraw(); }
         else if (ev.event === "launched") { phase = "running"; onlaunched?.(ev.pid); }
         else if (ev.event === "note" && ev.msg) notes = [...notes, ev.msg];
@@ -115,6 +117,8 @@
       <input id="lw-ch-{app.id}" class="lw-input" bind:value={channels} spellcheck="false" autocomplete="off"
              placeholder={$tr("e.g. +tooltips,+listview")}
              onkeydown={(e) => { if (e.key === "Enter") start(); }} />
+      <label class="lw-check"><input type="checkbox" bind:checked={fixme} />
+        {$tr("Show everything plain Wine prints, including features it lacks (fixme)")}</label>
       <div class="rd-line muted">{$tr("Traces get large quickly: name only the channels you need.")}</div>
     {:else}
       <div class="rd-line" class:muted={!live}>
@@ -155,13 +159,14 @@
 </div>
 
 <style>
-  /* ReportDialog's panel, docked bottom-right with no backdrop: the app and the rest of Collider stay usable. */
-  .lw { position: fixed; right: 24px; bottom: 24px; z-index: 150; width: min(760px, calc(100vw - 48px)); }
+  /* ReportDialog's panel, docked bottom-right by LogHost with no backdrop: the app and the rest of Collider stay usable. */
+  .lw { width: min(760px, calc(100vw - 48px)); display: flex; min-height: 0; }
   .lw.hidden { display: none; }
+  .lw-check { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: rgba(255,255,255,0.7); cursor: pointer; }
   .lw-input { padding: 8px 10px; border-radius: 8px; background: rgba(0,0,0,0.35); color: #e8e8ec;
               border: 1px solid rgba(255,255,255,0.10); font: 12px/1.4 ui-monospace, "JetBrains Mono", "DejaVu Sans Mono", monospace; }
   /* Below: ReportDialog.svelte's rd-* rules, verbatim except the panel's height (it docks, it does not center). */
-  .rd { width: 100%; max-height: calc(100vh - 48px);
+  .rd { width: 100%; 
         padding: 20px 22px; border-radius: 12px; background: #17171c;
         border: 1px solid rgba(255,255,255,0.12); box-shadow: 0 18px 48px -12px rgba(0,0,0,0.8);
         display: flex; flex-direction: column; gap: 9px; color: #e8e8ec; min-height: 0; }
@@ -171,7 +176,7 @@
   .rd-line.ok { color: #7ee2a8; }
   .rd-warn { font-size: 12.5px; line-height: 1.5; padding: 9px 11px; border-radius: 8px;
              background: rgba(239,159,39,0.10); border: 1px solid rgba(239,159,39,0.28); color: #f2c374; }
-  .rd-text { flex: 1; min-height: 240px; height: 46vh; resize: none; padding: 10px 12px; border-radius: 8px;
+  .rd-text { flex: 0 1 46vh; min-height: 120px; resize: none; padding: 10px 12px; border-radius: 8px;
              background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.10); color: #d8d8de;
              font: 11.5px/1.45 ui-monospace, "JetBrains Mono", "DejaVu Sans Mono", monospace; white-space: pre;
              overflow: auto; }
