@@ -6,7 +6,7 @@
            mudhutApps, installApp, installTarget, workingPrefix,
            listPrefixes, discoverPrefixes, addPrefix, removePrefix, renamePrefix,
            selectPrefix, provisionPrefix, fontsCheck, fontsRepair, programsInstall, programsDotnet, chooseFolder,
-           programsPrefixTarget, createProgramsPrefix, openPrefixTool, trashPrefix } from "$lib/api.js";
+           programsPrefixTarget, createProgramsPrefix, openPrefixTool, trashPrefix, forgetMissingPrefix } from "$lib/api.js";
   import AppCard from "$lib/AppCard.svelte";
   import PrefixSwitcher from "$lib/PrefixSwitcher.svelte";
   import { shortPath } from "$lib/prefix-path.js";
@@ -154,6 +154,7 @@
   // Prefixes tab: the prefix whose Remove is being confirmed, and one being removed.
   let confirmTrash = $state(null);
   let trashing = $state(null);
+  let confirmForget = $state(null);   // a prefix whose folder is missing
   let prefixMsg = $state(null);
   let info = $state(null);        // prefix info result (shared across cards)
   let health = $state(null);      // doctor result
@@ -870,10 +871,15 @@
     } catch (e) { prefixMsg = String(e); if (view === "apps") error = String(e); }
   }
 
-  // Forget a prefix. Registry entry only — never the 100 GB of Adobe installs on disk.
-  async function forgetPrefix(path) {
+  // Forget a prefix. Registry entry only — never the 100 GB of Adobe installs on disk. One whose folder is missing also
+  // leaves Neutron's own list, after the question (it can be on a drive that is not plugged in).
+  async function forgetPrefix(path, missing = false) {
+    confirmForget = null; prefixMsg = null;
     try {
-      await removePrefix(path);
+      if (!missing) await removePrefix(path);
+      else prefixMsg = await forgetMissingPrefix(path)
+        ? t("Took {path} off the list. No prefix files were deleted.", { path })
+        : t("Collider forgot {path}. Neutron's own list was not changed.", { path });
       await loadPrefixes();
       const wp = await workingPrefix();
       setPrefix(wp.prefix, wp.valid);
@@ -1445,7 +1451,7 @@
                       title={plock ?? $tr("Wine's registry editor for this prefix (regedit)")}
                       onclick={() => prefixTool(p.path, "regedit")}>{$tr('Registry editor')}</button>
             {/if}
-            <button class="ghost sm danger" onclick={() => forgetPrefix(p.path)}
+            <button class="ghost sm danger" onclick={() => (p.valid ? forgetPrefix(p.path) : (confirmForget = p))}
                     title={$tr('Remove from this list. Does NOT delete the prefix on disk.')}>{$tr('Forget')}</button>
             {#if p.valid}
               <button class="ghost sm danger" disabled={provisioning !== null || trashing !== null || !!plock}
@@ -2080,6 +2086,20 @@
         <div class="modal-actions">
           <button class="ghost-btn danger" onclick={() => removeToTrash(confirmTrash.path)}>{$tr('Move to trash')}</button>
           <button class="primary" onclick={() => (confirmTrash = null)}>{$tr('Cancel')}</button>
+        </div>
+      </div>
+    </div>
+  {/if}
+
+  {#if confirmForget}
+    <div class="modal-back">
+      <div class="modal" role="alertdialog" aria-labelledby="forget-h">
+        <div class="modal-h" id="forget-h">{$tr('Forget {name}?', { name: confirmForget.name })}</div>
+        <div class="modal-p">{$tr('The folder of this prefix is missing:')} <code>{confirmForget.path}</code></div>
+        <div class="modal-p">{$tr("It may have been deleted, or be on a drive that is not plugged in. Forget takes it off the list in Collider and in Neutron and removes its menu entries. No prefix files are deleted.")}</div>
+        <div class="modal-actions">
+          <button class="ghost-btn danger" onclick={() => forgetPrefix(confirmForget.path, true)}>{$tr('Forget')}</button>
+          <button class="primary" onclick={() => (confirmForget = null)}>{$tr('Cancel')}</button>
         </div>
       </div>
     </div>

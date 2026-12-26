@@ -498,6 +498,27 @@ pub fn prefix_remove(prefix: &str) -> anyhow::Result<Value> {
     run_json(&["prefix", "remove", prefix]).map_err(|e| needs_prefix_commands(e, "remove"))
 }
 
+/// Prefixes tab, Forget on a prefix whose folder is missing: `neutron prefix remove --if-missing` takes it off Neutron's
+/// list. The option makes the CLI change nothing when the folder is there again (a drive plugged in since the page was
+/// drawn); a plain `prefix remove` would move the prefix to the trash. Ok(false): Neutron's list was not changed, because
+/// the folder is there or the CLI is too old or not there; Collider's own list can still drop it.
+pub fn prefix_forget(prefix: &str) -> anyhow::Result<bool> {
+    let too_old = |s: &str| s.contains("unrecognized arguments") || s.contains("invalid choice: 'remove'");
+    match run_json_verdict(&["prefix", "remove", "--if-missing", "--yes", prefix]) {
+        Ok((Some(0), _)) => Ok(true),
+        Ok((_, v)) => {
+            let reason = v.get("reason").and_then(|r| r.as_str()).unwrap_or("unknown neutron failure");
+            if v.get("missing") == Some(&Value::Bool(false)) || too_old(reason) {
+                Ok(false)
+            } else {
+                Err(anyhow!("{reason}"))
+            }
+        }
+        Err(e) if too_old(&e.to_string()) || e.to_string().starts_with("failed to spawn") => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 /// `neutron prefix list`: Neutron's own prefixes (recorded by `prefix provision`, plus any prefix a
 /// Neutron menu entry launches). Collider treats the CLI as the source of truth for what exists and
 /// asks for this list instead of reading the CLI's internal `prefixes.json`.
@@ -861,6 +882,25 @@ pub(crate) mod tests {
         assert!(e.to_string().contains("needs a newer Neutron"), "{e}");
         let e = needs_prefix_commands(anyhow!("refused: Photoshop is open"), "remove");
         assert_eq!(e.to_string(), "refused: Photoshop is open");
+    }
+
+    /// Forget on a missing prefix: never a plain `prefix remove`, which would move a prefix that is back to the trash.
+    /// A folder that is there again and an older CLI leave Neutron's list alone; any other refusal is an error.
+    #[test]
+    fn forget_asks_the_cli_only_for_a_missing_prefix() {
+        let cli = FakeNeutron::new(r#"case "$*" in
+*"/p/gone") echo '{"ok":true,"missing":true,"record_removed":true}' ;;
+*"/p/back") echo '{"ok":false,"missing":false,"reason":"the folder is there again"}'; exit 2 ;;
+*"/p/open") echo '{"ok":false,"missing":true,"reason":"programs from it are still running"}'; exit 3 ;;
+*"/p/old") echo 'neutron: error: unrecognized arguments: --if-missing' >&2; exit 2 ;;
+*"/p/older") echo "neutron prefix: error: argument subcmd: invalid choice: 'remove'" >&2; exit 2 ;;
+esac"#);
+        assert!(prefix_forget("/p/gone").unwrap());
+        for p in ["/p/back", "/p/old", "/p/older"] {
+            assert!(!prefix_forget(p).unwrap(), "{p}");
+        }
+        assert!(prefix_forget("/p/open").unwrap_err().to_string().contains("still running"));
+        assert!(cli.calls().iter().all(|c| c.starts_with("--json prefix remove --if-missing --yes /p/")), "{:?}", cli.calls());
     }
 
     /// A fake `neutron` that answers like the CLI: `uninstall` without --yes is refused with the plan,

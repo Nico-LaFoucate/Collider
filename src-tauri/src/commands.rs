@@ -287,6 +287,18 @@ pub async fn trash_prefix(path: String) -> Result<Value, String> {
     .await
 }
 
+/// Prefixes tab: Forget on a prefix whose folder is missing. Off Neutron's list first, then off Collider's own. Resolves
+/// with whether Neutron's list was cleared too. Nothing is forgotten when the CLI refuses.
+#[tauri::command]
+pub async fn forget_missing_prefix(path: String) -> Result<bool, String> {
+    off_main(move || {
+        let both = crate::neutron::prefix_forget(&path).map_err(estr)?;
+        crate::core::prefixes::remove(&path)?;
+        Ok(both)
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn doctor(prefix: Option<String>) -> Result<Value, String> {
     off_main(move || crate::neutron::doctor(prefix.as_deref()).map_err(estr)).await

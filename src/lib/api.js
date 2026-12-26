@@ -80,6 +80,12 @@ export async function openPrefixTool(prefix, tool) {
   return await invoke("open_prefix_tool", { prefix, tool });
 }
 
+/** Forget a prefix whose folder is missing, here and in Neutron's own list. Resolves with false when only Collider's list
+ *  changed (the folder is there, or an older Neutron). Rejects with the CLI's reason; then nothing changed. */
+export async function forgetMissingPrefix(path) {
+  return await invoke("forget_missing_prefix", { path });
+}
+
 /** Move a prefix to the trash (`neutron prefix remove`) and forget it here. Rejects with the CLI's reason. */
 export async function trashPrefix(path) {
   return await invoke("trash_prefix", { path });

@@ -274,3 +274,23 @@ test("a note from the engine shows in the provision's progress and keeps the bar
   done.resolve({ ok: true }); await run;
   assert.equal(c.provisioning, null);
 });
+
+test("Forget on a missing prefix clears both lists and says when only Collider's changed", async () => {
+  for (const [answer, words] of [[true, /^Took \/p\/gone off the list/], [false, /Neutron's own list was not changed/]]) {
+    const { c } = await start(["forgetPrefix", "prefixMsg"], { forgetMissingPrefix: () => answer });
+    await c.forgetPrefix("/p/gone", true);
+    assert.deepEqual(named("forgetMissingPrefix"), [["forgetMissingPrefix", "/p/gone"]]);
+    assert.equal(named("removePrefix").length, 0);
+    assert.match(c.prefixMsg, words);
+    leave(); fake.calls.length = 0;
+  }
+});
+
+test("Forget: a refusal keeps the prefix, and one whose folder is there leaves only Collider's list", async () => {
+  const { c } = await start(["forgetPrefix", "prefixMsg"], { forgetMissingPrefix: () => { throw "programs from it are still running"; } });
+  await c.forgetPrefix("/p/open", true);
+  assert.match(c.prefixMsg, /still running/);
+  await c.forgetPrefix(B);
+  assert.deepEqual(named("removePrefix"), [["removePrefix", B]]);
+  assert.equal(named("forgetMissingPrefix").length, 1);
+});

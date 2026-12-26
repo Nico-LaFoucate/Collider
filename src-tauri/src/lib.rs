@@ -30,6 +30,7 @@ pub fn run() {
             commands::create_programs_prefix,
             commands::open_prefix_tool,
             commands::trash_prefix,
+            commands::forget_missing_prefix,
             commands::doctor,
             commands::report,
             commands::plugins_list,
