@@ -34,9 +34,7 @@ evolve. (Historical: the first version's commands wrapped the existing launcher 
 > - **New: `teardown --app <id> --prefix <p>`** — closes ONE app, leaving the prefix's other apps
 >   running, and sweeps Adobe's shared daemons when the last app exits. Use this on app exit; a
 >   bare `kill(pid)` leaks Adobe helpers that wedge the next launch.
-> - Current subcommand set: `display`, `prefix {info,apply-display-fix,provision}`, `launch`,
->   `apps`, `teardown`, `gates`, `theme {apply,show,icons}`, `fonts {check,repair}`, `doctor`,
->   `setup`, `update`, `uninstall`, `runtime {install,which}`.
+> - Run `neutron --help` for the current subcommands.
 > - **New: `--progress`** (top-level, with `--json`) — streams newline-delimited
 >   `{event:progress|note|error|result}` before the terminal object, the same NDJSON contract Mud
 >   Hut uses. Implemented for `prefix provision`, `setup` and `update`. ⚠️ **Opt-in on
@@ -66,7 +64,7 @@ evolve. (Historical: the first version's commands wrapped the existing launcher 
 
 ## Commands
 
-### `neutron prefix info <path> [--json]`
+### `neutron --json prefix info <path>`
 Inspect a prefix. Resolves and reports paths Collider needs.
 ```json
 {
@@ -84,14 +82,14 @@ Inspect a prefix. Resolves and reports paths Collider needs.
 or unreachable; Collider never requires it. (Historical: it was the watch path of the
 retired hwmux daemon.) `neutron_stack.wine` is whatever `wine --version` prints.
 
-### `neutron prefix apply-display-fix <path> [--json]`
+### `neutron --json prefix apply-display-fix <path>`
 Write `DS.DisableDirectXDisplay=true` into `Debug Database.txt` (CRLF, tab-separated,
 key/current/default). Idempotent. Exit `3` if Premiere is running.
 ```json
 { "changed": true, "already_applied": false, "premiere_running": false }
 ```
 
-### `neutron launch <app> --prefix <path> [--json] [--gpu|--software]`
+### `neutron --json launch <app> --prefix <path> [--gpu|--software]`
 Launch an app through the Neutron stack with correct env + DLL overrides. `<app>` is any
 profile `neutron launch --help` lists (premiere, photoshop, lightroom, lightroomcc, animate,
 mediaencoder, aftereffects, illustrator, audition, indesign). Returns the spawned PID so Collider can supervise
@@ -101,7 +99,7 @@ it. (Historical: the first version launched Premiere only.)
   "display": "wayland", "neutron_wine": true, "log": "..." }
 ```
 
-### `neutron fonts check --prefix <path> [--json]` (added 2026-09-13)
+### `neutron --json fonts check --prefix <path>` (added 2026-09-13)
 Font verdict for a prefix. Read-only — never starts wine — so Collider runs it for every
 registered prefix when the Prefixes tab opens. Exit 0 for `good`/`warn`, exit 1 for `bad`
 (a verdict, not a failure: use `run_json_status`, like doctor).
@@ -114,7 +112,7 @@ registered prefix when the Prefixes tab opens. Exit 0 for `good`/`warn`, exit 1 
   "apps_running": [], "note": "only when a wine session is live in the prefix" }
 ```
 
-### `neutron fonts repair --prefix <path> [--json]` (added 2026-09-13)
+### `neutron --json fonts repair --prefix <path>` (added 2026-09-13)
 Restores genuine Microsoft core fonts (from this machine, else Microsoft's font installers),
 restores the `HKCU\\Software\\Wine\\Fonts\\Replacements` map (Segoe UI and 15 others -> Adobe
 Clean, from the runtime's `fonts.json`), registers everything staged in `windows/Fonts`,
@@ -127,7 +125,7 @@ prefix is still `bad` afterwards.
   "after": { "status": "good", "summary": "...", "checks": [ ... ] } }
 ```
 
-### `neutron display [--json]` (added 2026-10-05)
+### `neutron --json display` (added 2026-10-05)
 The desktop's display scale, the only scale detector (KDE, GNOME, Sway, Hyprland, generic
 Wayland). Collider shows it in Preferences and passes `--scale` to `launch` only for a manual
 override. `collider_scale` (added 1.0.0-beta.7) is that manual override as the CLI reads it from
@@ -150,23 +148,23 @@ prefix onto the new runtime. Streams `progress` events, then a result:
 Update buttons; when the CLI is missing, Collider downloads it from the neutron repo's latest
 release (checked against `SHA256SUMS`) and runs its `setup`.
 
-### `neutron uninstall --yes [--delete-prefixes] [--json]` (added 2026-10-05)
+### `neutron --json uninstall --yes [--delete-prefixes]` (added 2026-10-05)
 Removes what setup installed, Collider's settings, the KWin script, and the KWin window rule an
 earlier version could install. Prefixes only with `--delete-prefixes`, which erases them; the default
 keeps them. Without `--yes` the answer is the plan (`prefixes` names every prefix Neutron knows) and
 nothing is removed. Collider never passes `--delete-prefixes`: it lists those prefixes, asks
 separately, and moves them to the trash with `neutron prefix remove` first.
 
-### `neutron theme apply --prefix <path> [--colors <file>|-] [--json]`
+### `neutron --json theme apply --prefix <path> [--colors <file>|-]`
 Writes the theme into the prefix (`HKCU\Control Panel\Colors`). With `--colors`, the palette
 (a JSON object of `{key: "R G B"}`, from a file or `-` for stdin) replaces the default. Collider
 runs it before every launch; `prefix provision` applies the default.
 
-### `neutron theme icons --prefix <path> (--from <dir> [--name <id>] | --off) [--json]` (added 2026-10-05)
+### `neutron --json theme icons --prefix <path> (--from <dir> [--name <id>] | --off)` (added 2026-10-05)
 Installs a window-button icon set (close/min/max/restore `.ico` in `<dir>`) into the prefix and
 writes `HKCU\Software\Neutron\Caption`. Collider owns the sets and passes a folder.
 
-### `neutron doctor [--prefix <path>] [--json]`
+### `neutron --json doctor [--prefix <path>]`
 Health check of what affects launching and running the apps: the runtime and its integrity,
 ntsync, and, with `--prefix`, the prefix, its runtime stamp and graphics driver, the Adobe apps
 in it, Microsoft components, WebView2, fonts, CEP extension signatures and the Premiere display fix. Powers
@@ -197,8 +195,8 @@ PlayerDebugMode is on). `cep-cef-flags` was removed in CLI 1.0.0-beta.6.
 
 GPU checks (CLI after 1.0.0-beta.12; all `ok: true`, at most `"warning": true`, so they never change `healthy`):
 `gpu` on every machine (each GPU's vendor, name, kernel driver, AMD gfx target and Vulkan driver; the check object
-also carries a `gpus` list: `pci`, `vendor_id`, `device_id`, `vendor`, `name`, `driver`, `gfx`, `gfx_version`, `vulkan`). On machines with an AMD GPU and no NVIDIA GPU: `amd-rocm-opencl` (AMD's ROCm OpenCL, which
-Premiere, After Effects and Media Encoder need for GPU acceleration; Mesa's Rusticl is rejected by those apps),
+also carries a `gpus` list: `pci`, `vendor_id`, `device_id`, `vendor`, `name`, `driver`, `gfx`, `gfx_version`, `vulkan`). On machines with an AMD GPU and no NVIDIA GPU: `amd-rocm-opencl` (the OpenCL that
+Premiere, After Effects and Media Encoder need for GPU acceleration: AMD's ROCm or, from runtime 11.10-249 when ROCm is not installed, Mesa's Rusticl),
 `opencl-loader` (`libOpenCL.so.1`), and with `--prefix` `amd-gfx-override` (whether an RDNA2 card ROCm doesn't list
 has `HSA_OVERRIDE_GFX_VERSION=10.3.0` in the environment or `<prefix>/neutron-env.conf`). Each warning's `detail`
 says what to install or add.
