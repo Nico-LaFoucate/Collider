@@ -312,7 +312,10 @@
     try {
       plan = await installApp({ app: app.id, method: "download", prefix: mhTarget, dryRun: true });
       choice = versionChoice(plan);
+      // The newest is installed and an earlier year preselected: what comes with that one.
+      if (choice?.value) plan = await installApp({ app: app.id, method: "download", prefix: mhTarget, version: choice.value, dryRun: true });
     } catch {
+      plan = null;
       // An older Mud Hut without the plan, or a network hiccup: it installs as before, and the install itself reports a
       // real problem in Mud Hut's words.
     }
@@ -322,7 +325,7 @@
       mhConfirm = { ...app, choice, english: englishOption(plan, app.id, upd.speech) };
       mhSpeech = false;
       mhEnglish = true;
-      mhVersion = choice?.value ?? "";
+      mhVersion = choice ? choice.value ?? "none" : "";
     } else startInstall(app);
   }
 
@@ -1705,14 +1708,18 @@
               <div class="signin-h">{$tr("Install {name}", { name: mhConfirm.name })}</div>
               {#if mhConfirm.choice}
                 {#each mhConfirm.choice.rows as v, i}
-                  <label class="speech-opt" class:off={v.reason}>
-                    <input type="radio" bind:group={mhVersion} value={v.value} disabled={!!v.reason} />
-                    <span>{$tr("Version {v}", { v: v.label })}{#if v.value === "" && i === 0}{" "}<span class="speech-help inline">{$tr('Newest')}</span>{/if}
+                  <label class="speech-opt" class:off={v.reason || v.installed}>
+                    <input type="radio" bind:group={mhVersion} value={v.value} disabled={v.value === null} />
+                    <span>{$tr("Version {v}", { v: v.label })}{#if v.value === "" && i === 0}{" "}<span class="speech-help inline">{$tr('Newest')}</span>{/if}{#if v.installed}{" "}<span class="speech-help inline">{$tr('Installed')}</span>{/if}
                       {#if v.reason}<span class="speech-help warn">{$tr("Can't be installed. It has a known problem on Neutron: {reason}", { reason: v.reason })}</span>{/if}
                     </span>
                   </label>
                 {/each}
               {/if}
+              {#if mhConfirm.choice?.none}
+                <div class="signin-d">{$tr("This prefix already has every version that can be installed.")}
+                  {#if SPEECH_APPS.includes(mhConfirm.id) && upd.speech}{$tr("You can add Speech to Text languages in the app's menu.")}{/if}</div>
+              {:else}
               {#if mhConfirm.english}
                 <label class="speech-opt">
                   <!-- All languages include it: then it is checked and cannot be changed. -->
@@ -1734,6 +1741,7 @@
                 </label>
               {/if}
               <button class="primary" onclick={() => startInstall(mhConfirm, { ...speechFlags({ english: !mhConfirm.english || mhEnglish, all: mhSpeech }), version: mhVersion || null })}>{$tr('Install')}</button>
+              {/if}
               <button class="ghost" onclick={() => (mhConfirm = null)}>{$tr('Back')}</button>
             </div>
           {:else if mhMethod === "download"}

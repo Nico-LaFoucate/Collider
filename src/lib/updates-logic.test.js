@@ -154,7 +154,7 @@ const withMore = (list) => { const r = withBack(); r.installed.rollback_to = { .
 test("going back with later updates: the window names the apps that go along, two years by their year", () => {
   const line = (list) => dialogModel({ kind: "rollback", row: withMore(list) }, { prefixName: "W" }).lines[1];
   assert.equal(line([PS, AE]), "Photoshop and After Effects went to a newer version after Premiere Pro, so they go back too (Photoshop 28.0.1 → 28.0, After Effects 26.5.2 → 26.5.1). You can update them again right after; they are then downloaded again.");
-  assert.match(line([{ ...AE, app: "premiere", name: "Premiere Pro", year: 2027 }]), /^Premiere Pro 2027 went to/);
+  assert.equal(line([{ ...AE, app: "premiere", name: "Premiere Pro", year: 2027 }]), "Premiere Pro 2027 went to a newer version after Premiere Pro, so it goes back too (Premiere Pro 2027 26.5.2 → 26.5.1). You can update it again right after; it is then downloaded again.");
   assert.ok(!line([]).includes("go back too"));
   assert.deepEqual(dialogAction({ kind: "rollback", row: withMore([PS, AE]) }).along, ["photoshop", "aftereffects"]);
 });
@@ -167,6 +167,7 @@ test("after going back with others: said, and they can be updated again together
   const apps = [pr, other, at(PS), at(AE)];
   assert.deepEqual(againRows(o, apps).map((r) => r.installed.version), ["28.0.0.20", "26.5.1.4"], "not the other year of Photoshop");
   assert.equal(cardView({ row: pr, id: "premiere", pstate: pstate(apps), outcome: o }).again, "Update the others again…");
+  assert.equal(cardView({ row: pr, id: "premiere", pstate: pstate([pr, at(PS)]), outcome: o }).again, "Update Photoshop again…");
   assert.equal(cardView({ row: pr, id: "premiere", pstate: pstate([pr]), outcome: o }).again, null, "they are up to date again");
 });
 

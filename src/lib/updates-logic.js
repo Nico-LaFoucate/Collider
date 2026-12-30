@@ -546,7 +546,8 @@ export function cardView({ row, id, name, pstate, job, outcome, appRunning = fal
     view.note = outcomeNote(o, appName, installedLabel(row) || o.from, t);
     view.noteCls = o.state === "incomplete" || (o.state === "not-back" && o.code === "rollback-failed") ? "bad" : o.state === "not-back" || isFailure(o) || o.state === "refused" || o.warn ? "warn" : "";
     view.log = isFailure(o) ? o.log ?? null : null;
-    if (!act && !neutronBusy && againRows(o, pstate?.apps).length) view.again = t("Update the others again…");
+    const again = act || neutronBusy ? [] : againRows(o, pstate?.apps);
+    if (again.length) view.again = again.length === 1 ? t("Update {name} again…", { name: again[0].name }) : t("Update the others again…");
   }
 
   const u = row?.update;
@@ -797,8 +798,10 @@ export function dialogModel(req, { prefixName, snapshot = true, appsRunning = []
       // Two yearly versions of one app: the year tells them apart.
       const twice = (x) => x.year && (x.app === row.id || along.some((y) => y !== x && y.app === x.app));
       const called = (x) => (twice(x) ? `${x.name} ${x.year}` : x.name);
-      m.lines.push(t("{apps} went to a newer version after {name}, so they go back too ({versions}). You can update them again right after; they are then downloaded again.", {
-        apps: joinNames(along.map(called), t), name, versions: along.map((x) => `${called(x)} ${x.from_label ?? x.from} → ${x.to_label ?? x.to}`).join(", ") }));
+      const said = { apps: joinNames(along.map(called), t), name, versions: along.map((x) => `${called(x)} ${x.from_label ?? x.from} → ${x.to_label ?? x.to}`).join(", ") };
+      m.lines.push(along.length === 1
+        ? t("{apps} went to a newer version after {name}, so it goes back too ({versions}). You can update it again right after; it is then downloaded again.", said)
+        : t("{apps} went to a newer version after {name}, so they go back too ({versions}). You can update them again right after; they are then downloaded again.", said));
     }
     m.lines.push(t("Your settings, sign-in and the plug-ins you added stay as they are now. {name} {b} may not read settings you changed in {a}.", { name, a, b }));
     m.lines.push(t("Projects are not touched, but projects saved in {name} {a} might not open in {b}.", { name, a, b }));
