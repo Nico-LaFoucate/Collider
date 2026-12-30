@@ -17,7 +17,7 @@
   let checking = $state(true);
   let choices = $state({});
   const appsRunning = $derived(checking ? [] : (upd.prefixes[req.prefix]?.apps_running ?? []));
-  const m = $derived(dialogModel(req, { prefixName, snapshot, appsRunning, choices }, $tr));
+  const m = $derived(dialogModel(req, { prefixName, snapshot, appsRunning, choices, speech: upd.speech }, $tr));
   const allPicked = $derived(m.picks.every((p) => p.checked));
   // For a build Neutron has not verified, waiting is the recommended answer, so it is the button
   // that looks like the default.
@@ -30,7 +30,7 @@
   }
 
   onMount(() => {
-    for (const o of dialogModel(req, { prefixName }).options) choices[o.key] = o.value;
+    for (const o of dialogModel(req, { prefixName, speech: upd.speech }).options) choices[o.key] = o.value;
     recheck();
   });
 
@@ -68,7 +68,8 @@
     {/each}
     {#each m.options as o (o.key)}
       <label class="ud-opt">
-        <input type="checkbox" bind:checked={choices[o.key]} />
+        <input type="checkbox" checked={o.included || (choices[o.key] ?? o.value)} disabled={!!o.included}
+               onchange={(e) => (choices[o.key] = e.currentTarget.checked)} />
         <span>
           {o.label}
           {#if o.help}<span class="ud-help">{o.help}</span>{/if}

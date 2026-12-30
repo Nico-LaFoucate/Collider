@@ -108,8 +108,27 @@ const STAGE_KEYS = {
   starting: "Starting", preflight: "Checking", download: "Downloading", snapshot: "Backing up",
   apply: "Installing", provision: "Setting up", verify: "Checking the result", waiting: "Waiting for apps to close",
   rollback: "Putting the backup back", remove: "Removing the previous version",
+  "speech-packs": "Adding Speech to Text",
 };
 export const stageLabel = (s, t = defaultTranslate) => (s ? (STAGE_KEYS[s] ? t(STAGE_KEYS[s]) : s) : null);
+
+/**
+ * What a job shows after one more progress event: { stage, pct, msg, speech }.
+ *
+ * The language packs of an install are a step of their own after "installed" (100 %). Adobe's installer runs a second time
+ * for them and counts its own percentages from the start (stage "install", 25 to 90), so the bar would jump back. During
+ * that step it shows no percentage (`pct` null: the moving bar), the step keeps its name, and after it the bar stays full.
+ */
+export function nextProgress(prev, ev) {
+  const next = { stage: ev.stage || prev.stage, pct: typeof ev.pct === "number" ? ev.pct : prev.pct, msg: ev.msg || prev.msg,
+                 speech: prev.speech ?? null };
+  if (ev.stage === "speech-packs") {
+    return next.pct === 100 ? { ...next, msg: prev.msg, speech: "done" } : { ...next, pct: null, speech: "running" };
+  }
+  if (next.speech === "running" && next.stage === "install") return { ...prev };
+  if (next.speech) return { ...next, pct: 100, speech: "done" };
+  return next;
+}
 
 /** The update running in a prefix: one this Collider started (`job`) first, else one Mud Hut
  *  reports (`update_in_progress`, e.g. left running when Collider was closed). */
@@ -140,7 +159,7 @@ export function activeName(act, pstate) {
 
 /** The sentence that locks Launch (and other updates) while a job runs in the prefix. */
 export function waitSentence(act, pstate, t = defaultTranslate) {
-  const what = t(act.kind === "install" ? "install" : "update");
+  const what = t(act.kind === "install" ? "install" : act.kind === "remove" ? "removal" : "update");
   return t("Wait for the {name} {what} to finish.", { name: activeName(act, pstate), what });
 }
 
@@ -211,8 +230,57 @@ export function outcomeFromInstall(r, { label, name }, t = defaultTranslate) {
     if (p?.removed === true) parts.push(t("Removed {v}.", { v }));
     else { warn = true; parts.push(`${t("{v} was not removed.", { v })}${p?.message ? ` ${p.message}` : ""}`); }
   }
-  if (r?.exit && (r.message ?? r.reason)) { warn = true; parts.push(r.message ?? r.reason); }
-  return { state: "installed", label, message: parts.length ? parts.join(" ") : null, warn };
+  const more = installNote(r);
+  if (more) { warn = true; parts.push(more); }
+  const speech = speechFromInstall(r, { label, name });
+  return { state: "installed", label, message: parts.length ? parts.join(" ") : null, warn, ...(speech ? { speech } : {}) };
+}
+
+/** What Mud Hut says about an install that worked: the `message` of a run that ended with another exit code, and its
+ *  `warning` (exit code 0), unless that is about a language pack `speechFromInstall` reports with a button. */
+export function installNote(r) {
+  const parts = [];
+  if (r?.exit && (r.message ?? r.reason)) parts.push(r.message ?? r.reason);
+  if (r?.warning && !r.speech_packs?.not_added?.length) parts.push(r.warning);
+  return parts.length ? parts.join(" ") : null;
+}
+
+// --- Speech to Text language packs: what is said about them outside their own window ---------------
+//
+// A note is { state, app, name, label, version, langs, names, reason?, message? }: "missing" (an install was to bring the pack
+// and did not), "none" (an update found Premiere Pro without any), "added", "removed", "failed". `version` goes to
+// `mudhut speech-packs --version`. Mud Hut never adds a pack by itself, and neither does Collider: the button does.
+
+/** The packs an install left out (`speech_packs.not_added`, exit code 0) -> a "missing" note, else null. */
+export function speechFromInstall(r, { label, name }) {
+  const left = r?.speech_packs?.not_added ?? [];
+  if (r?.ok === false || !left.length) return null;
+  return { state: "missing", app: r.app ?? null, name, label, version: r.version ?? r.product_version ?? null,
+           langs: left.map((p) => p.lang), names: left.map((p) => p.name ?? p.lang), reason: r.speech_packs.reason ?? null };
+}
+
+/** An entry of an update's `without_speech_pack` -> a "none" note. English is the pack Mud Hut's own hint names. */
+export function speechFromUpdate(entry, name) {
+  const version = entry.year ?? entry.version ?? null;
+  return { state: "none", app: entry.app, name, label: version ? `${name} ${version}` : name,
+           version: version === null ? null : String(version), langs: ["en"], names: ["English"], build: entry.version ?? null };
+}
+
+/** A note in words: { text, cls, button: label or null }. */
+export function speechNoteView(n, t = defaultTranslate) {
+  if (!n) return null;
+  const languages = joinNames(n.names.map((x) => t(x)), t);
+  const reason = String(n.reason ?? "").trim().replace(/[.]$/, "");
+  const add = t("Add {language}", { language: languages });
+  switch (n.state) {
+    case "missing": return { cls: "warn", button: add, text: reason
+      ? t("{label} is installed, but its Speech to Text language pack ({languages}) is missing: {reason}.", { label: n.label, languages, reason })
+      : t("{label} is installed, but its Speech to Text language pack ({languages}) is missing.", { label: n.label, languages }) };
+    case "none": return { cls: "", button: add, text: t("{label} has no Speech to Text language, so it can't transcribe.", { label: n.label }) };
+    case "added": return { cls: "", button: null, text: t("Speech to Text: {languages} added.", { languages }) };
+    case "removed": return { cls: "", button: null, text: t("Speech to Text: {languages} removed.", { languages }) };
+    default: return { cls: "warn", button: n.action === "add" ? t("Try again") : null, text: `${t("Speech to Text ({languages}):", { languages })} ${n.message ?? t("Mud Hut gave no reason.")}` };
+  }
 }
 
 /** The major of the install an outcome is about ("26" from from/to 26.3 -> 26.5), or null when Mud Hut did not say. */
@@ -313,8 +381,8 @@ export function cardView({ row, id, name, pstate, job, outcome, appRunning = fal
     // one says nothing (null) and holds the prefix for the whole job.
     view.launchLock = act.locked === false ? null : waitSentence(act, pstate, t);
     if (listed(act.apps, row ?? { id, name: appName })) {
-      const installing = act.kind === "install";
-      view.pills.push({ text: installing ? t("Installing…") : t("Updating…"), cls: "warn pulse" });
+      const doing = act.kind === "install" ? t("Installing…") : act.kind === "remove" ? t("Removing…") : t("Updating…");
+      view.pills.push({ text: doing, cls: "warn pulse" });
       // Mud Hut's own sentence when it gave one ("Downloading Premiere Pro"), else the stage.
       view.progress = {
         pct: typeof act.pct === "number" ? act.pct : null,
@@ -323,7 +391,7 @@ export function cardView({ row, id, name, pstate, job, outcome, appRunning = fal
         // Mud Hut waits for apps to close: its sentence says which, so it must be read whole.
         waiting: act.stage === "waiting",
       };
-      view.button = { label: installing ? t("Installing…") : t("Updating…"), disabled: true, reason: null, action: null };
+      view.button = { label: doing, disabled: true, reason: null, action: null };
       return view;
     }
   }
@@ -382,7 +450,7 @@ export function prefixSummary({ pstate, job, outcomes = {}, outcomeOf = (r) => o
   const act = activeUpdate(job, pstate);
   if (act) {
     const pct = typeof act.pct === "number" ? ` ${act.pct}%` : "";
-    const what = act.kind === "install" ? t("Installing") : t("Updating");
+    const what = act.kind === "install" ? t("Installing") : act.kind === "remove" ? t("Removing") : t("Updating");
     return { dot: "warn", text: `${what} ${activeName(act, pstate)}…${pct}`, action: null };
   }
   if (!pstate) return { dot: "", text: t("Not checked yet"), action: null };
@@ -474,14 +542,21 @@ function snapshotLine(snapshot, t = defaultTranslate) {
 // Mud Hut flags a Windows copy that Adobe's installer has no record of (`update.adopt`); it
 // registers the copy first, so the run takes longer than a plain update.
 const ADOPT_LINE = "This copy came from Windows, so Mud Hut first registers it with Adobe's installer, then updates it.";
-// Speech-to-text language packs: optional, off by default, as in Creative Cloud (DECISIONS C70).
-// Premiere Pro and Media Encoder ship the same 16 packs and Mud Hut's --speech-packs applies to
-// both; Mud Hut measured 14.49 GB per app (Premiere Pro 26.5.2: 3.88 GB without, 18.36 GB with).
-// One wording for both apps, so the help line names neither. These exports are English keys: views
-// translate them with `$tr(...)` so a language change is picked up.
+// Speech to Text language packs. Mud Hut installs the English one with Premiere Pro unless `--no-speech-pack` says not to
+// (its owner's decision, 2026-12-29); `--speech-packs` installs all 16, for Premiere Pro and Media Encoder (14.49 GB per app,
+// measured). An older Mud Hut has only the second one, so the English option shows only when `speech-packs` is there.
+// These exports are English keys: views translate them with `$tr(...)` so a language change is picked up.
 export const SPEECH_APPS = ["premiere", "mediaencoder"];
-export const SPEECH_LABEL = "Speech-to-text languages (about 14.5 GB)";
-export const SPEECH_HELP = "They turn speech into text for captions. Creative Cloud doesn't install them by default either.";
+export const SPEECH_LABEL = "All 16 languages (14.5 GB)";
+export const SPEECH_HELP = "Speech to Text needs a language pack for each language people speak in your recordings.";
+export const SPEECH_ENGLISH_HELP = "Speech to Text needs a language pack. You can add or remove languages later in the app's menu.";
+/** Does an install of this app bring the English pack? */
+export const englishComesWith = (id, supported) => !!supported && id === "premiere";
+/** The English option's label. `bytes`: the download size from Mud Hut's dry run; without one, about 0.9 GB. */
+export const speechEnglishLabel = (bytes, t = defaultTranslate) =>
+  t("English Speech to Text (about {n} GB)", { n: (Math.max(bytes > 0 ? bytes : 0.9e9, 1e8) / 1e9).toFixed(1) });
+/** The two choices as Mud Hut's flags. All languages include English, so the two never go together. */
+export const speechFlags = ({ english = true, all = false }) => ({ speechPacks: !!all, noSpeechPack: !all && !english });
 
 /**
  * The text of the one update dialog, for each request:
@@ -491,10 +566,10 @@ export const SPEECH_HELP = "They turn speech into text for captions. Creative Cl
  *   { kind: "unverified", row, target }       a build Neutron has not verified ("Update anyway")
  *   { kind: "yearly", row }                   a new yearly version, installed next to this one
  *   { kind: "finish", row }                   run an update that stopped partway again
- * ctx = { prefixName, snapshot (the backup setting), appsRunning (fresh from Mud Hut) }.
+ * ctx = { prefixName, snapshot (the backup setting), appsRunning (fresh from Mud Hut), speech (Mud Hut has `speech-packs`) }.
  * Returns { title, lines, items, options, confirm, cancel, blockedBy }.
  */
-export function dialogModel(req, { prefixName, snapshot = true, appsRunning = [], choices = {} }, t = defaultTranslate) {
+export function dialogModel(req, { prefixName, snapshot = true, appsRunning = [], choices = {}, speech = false }, t = defaultTranslate) {
   const m = { title: "", lines: [], picks: [], options: [], confirm: t("Update"), cancel: t("Not now"), blockedBy: null,
               canConfirm: true };
   const row = req.row;
@@ -579,6 +654,10 @@ export function dialogModel(req, { prefixName, snapshot = true, appsRunning = []
       m.lines.push(t("{name} {v} is not yet tested by Neutron. There may be issues we are currently unaware of.", { name, v: year }));
     }
     m.lines.push(workLine(prefixName, false, t));
+    if (englishComesWith(row.id, speech)) {
+      // All languages include it: then it shows checked and cannot be changed.
+      m.options.push({ key: "speechEnglish", label: speechEnglishLabel(null, t), help: t(SPEECH_ENGLISH_HELP), value: true, included: !!choices.speechPacks });
+    }
     if (SPEECH_APPS.includes(row.id)) {
       m.options.push({ key: "speechPacks", label: t(SPEECH_LABEL), help: t(SPEECH_HELP), value: false });
     }
@@ -597,7 +676,7 @@ export function dialogModel(req, { prefixName, snapshot = true, appsRunning = []
 
 /** What to run when the user confirms the dialog. `choices` = { optionKey: bool }; `installed` = Mud
  *  Hut's rows for the prefix, to tell another installed year of an app from the one confirmed.
- *  -> { op: "update", apps, to, allowUnverified, runs? } | { op: "install", app, version, removePrevious: "26.3.0.12" | null, speechPacks } */
+ *  -> { op: "update", apps, to, allowUnverified, runs? } | { op: "install", app, version, removePrevious: "26.3.0.12" | null, speechPacks, noSpeechPack } */
 export function dialogAction(req, choices = {}, installed = []) {
   const row = req.row;
   // `mudhut update APP` updates every installed year of the app, and `--to` (which picks one) names one
@@ -636,7 +715,8 @@ export function dialogAction(req, choices = {}, installed = []) {
              label: `${row.name} ${nm?.label ?? nm?.year}`, allowUnverified: nm?.verified !== true,
              // The version the option named, so an even older one the user keeps is left alone.
              removePrevious: choices.removePrevious ? row.installed?.version ?? String(row.installed?.year) : null,
-             speechPacks: !!choices.speechPacks };
+             // Without the English option (an older Mud Hut, another app) nothing is left out.
+             ...speechFlags({ english: choices.speechEnglish ?? true, all: choices.speechPacks }) };
   }
   return null;
 }

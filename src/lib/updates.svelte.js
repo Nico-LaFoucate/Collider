@@ -13,9 +13,11 @@
 // (the 2026-09-18 session bug class). Outcomes go one level further, per (prefix, app id, year): two
 // yearly versions of one app sit side by side in a prefix, and one run can update both.
 
-import { checkAdobeUpdates, updateAdobeApps, installApp } from "$lib/api.js";
+import { checkAdobeUpdates, updateAdobeApps, installApp, speechPacks, speechPacksSupported } from "$lib/api.js";
 import { ukey, ykey, majorOf, outcomeMajor, outcomeFor as pickOutcome, pickRow, outcomeFromAppResult, outcomeFromTerminal,
-         outcomeFromInstall, targetLabel, activeUpdate, waitSentence } from "$lib/updates-logic.js";
+         outcomeFromInstall, speechFromInstall, speechFromUpdate, nextProgress, joinNames, targetLabel, activeUpdate, waitSentence } from "$lib/updates-logic.js";
+import { speechOutcome } from "$lib/speech-packs.js";
+import { t } from "$lib/i18n";
 
 export const upd = $state({
   supported: true,     // false: Mud Hut cannot check (unsupported says why)
@@ -33,6 +35,8 @@ export const upd = $state({
   jobs: {},            // prefix -> a job THIS Collider started (see runUpdate/runYearlyInstall)
   outcomes: {},        // ykey(prefix, id, major) -> how this Collider's last run for that install ended;
                        // ukey(prefix, id) when Mud Hut did not say which install (applies to every year)
+  speech: false,       // Mud Hut has `speech-packs` (checkSpeechSupport); false hides everything about them
+  speechNotes: {},     // keys as in outcomes -> what to say about that install's language packs (speechNoteView)
 });
 
 // The page tells the store what to re-read when a prefix's apps changed (an update finished).
@@ -185,9 +189,7 @@ function track(prefix, ev) {
   if (!j) return;
   if (ev.app) j.app = ev.app;
   if (ev.event === "progress") {
-    if (ev.stage) j.stage = ev.stage;
-    if (typeof ev.pct === "number") j.pct = ev.pct;
-    if (ev.msg) j.msg = ev.msg;
+    Object.assign(j, nextProgress(j, ev));
     j.bytes = typeof ev.bytes_total === "number" ? ev : null;   // only while a download runs
   } else if (ev.event === "note" && ev.msg) {
     j.msg = ev.msg;
@@ -217,11 +219,57 @@ function record(prefix, id, o, major = null) {
   upd.outcomes[m ? ykey(prefix, id, m) : ukey(prefix, id)] = o;
 }
 // A new run for `id` clears what the last one said: for the year it targets (`major`), or every year.
-function clearOutcomes(prefix, id, major = null) {
+function clearOutcomes(prefix, id, major = null, maps = [upd.outcomes, upd.speechNotes]) {
   const base = ukey(prefix, id);
-  for (const k of Object.keys(upd.outcomes)) {
-    if (k === base || (major ? k === ykey(prefix, id, major) : k.startsWith(`${base}\u0000`))) delete upd.outcomes[k];
+  for (const map of maps) {
+    for (const k of Object.keys(map)) {
+      if (k === base || (major ? k === ykey(prefix, id, major) : k.startsWith(`${base}\u0000`))) delete map[k];
+    }
   }
+}
+
+// --- Speech to Text language packs -------------------------------------------------------------
+
+/** Ask whether the installed Mud Hut has `speech-packs`: at startup, and after Neutron was updated. */
+export async function checkSpeechSupport() {
+  try { upd.speech = (await speechPacksSupported()) === true; } catch (_) { upd.speech = false; }
+}
+
+function noteSpeech(prefix, id, note, build = note?.version) {
+  if (!note) return;
+  // A build ("27.0.0.40") names its year; a bare year or nothing does not, and then the note is about the app.
+  const m = /^\d+\./.test(String(build ?? "")) ? majorOf(String(build)) : null;
+  upd.speechNotes[m ? ykey(prefix, id, m) : ukey(prefix, id)] = note;
+}
+
+/** What to say about the language packs of `row`'s install of app `id` in `prefix`, or undefined. */
+export const speechNoteFor = (prefix, id, row) => pickOutcome(upd.speechNotes, prefix, id, row);
+
+/**
+ * `mudhut speech-packs add|remove`: the user clicked Add or Remove for these languages. A job on the prefix like an install
+ * (the download leaves the apps usable; then Mud Hut waits until they are closed). Resolves with how it ended
+ * (speechOutcome) and leaves that as the note on the app, for a user who closed the window meanwhile.
+ *   build   the installed build, which names the year the note is about
+ */
+export async function runSpeechPacks({ prefix, action, app, name, version = null, build = version, langs, names }) {
+  if (upd.jobs[prefix]) return { state: "refused", message: waitSentence(activeUpdate(upd.jobs[prefix]), upd.prefixes[prefix], t) };
+  const label = t("Speech to Text ({languages}) for {name}", { languages: joinNames(names.map((x) => t(x)), t), name });
+  upd.jobs[prefix] = { kind: action === "add" ? "install" : "remove", apps: [app], app, stage: "starting", pct: 0, msg: "", label,
+                       locked: action === "add" ? null : true, langs: [...langs] };
+  let o;
+  try {
+    o = speechOutcome(await speechPacks({ action, langs, prefix, app, version, onEvent: (ev) => track(prefix, ev) }), { name, names }, t);
+  } catch (e) {
+    o = speechOutcome(null, { name, names }, t, e);
+  } finally {
+    delete upd.jobs[prefix];
+  }
+  for (const k of [ukey(prefix, app), ...(majorOf(build) ? [ykey(prefix, app, majorOf(build))] : [])]) delete upd.speechNotes[k];
+  const state = o.state === "added" || o.state === "removed" ? o.state : "failed";
+  noteSpeech(prefix, app, { state, action, app, name, label: name, version, langs: [...langs], names: [...names], message: o.message }, build);
+  await check([prefix], { offline: true, partial: true });
+  hooks.prefixChanged(prefix);
+  return o;
 }
 
 /**
@@ -267,6 +315,9 @@ async function runOne(prefix, { apps, to, allowUnverified, noSnapshot }) {
   try {
     const r = await updateAdobeApps({ prefix, apps, to, allowUnverified, noSnapshot, onEvent: (ev) => track(prefix, ev) });
     if (r) settle(prefix, apps, r, major);
+    for (const x of Array.isArray(r?.without_speech_pack) ? r.without_speech_pack : []) {
+      noteSpeech(prefix, x.app, speechFromUpdate(x, nameOf(prefix, x.app)), x.version);
+    }
     return r;
   } catch (e) {
     // Mud Hut could not run, or stopped without a word: nothing it reported, so say only that.
@@ -276,6 +327,8 @@ async function runOne(prefix, { apps, to, allowUnverified, noSnapshot }) {
     return null;
   }
 }
+
+const nameOf = (prefix, id) => upd.prefixes[prefix]?.apps?.find((a) => a?.id === id)?.name ?? id;
 
 // Apps the run did not report on one by one take their outcome from the terminal object: the
 // result's `apps` entry when there is one, else the result or error as a whole.
@@ -305,17 +358,18 @@ function reported(prefix, id, major) {
  * holds the prefix like an update does, so it is a job of the same kind on the card.
  */
 export async function runYearlyInstall({ prefix, app, name = app, version, label, allowUnverified = false,
-                                         removePrevious = null, speechPacks = false }) {
+                                         removePrevious = null, speechPacks = false, noSpeechPack = false }) {
   if (upd.jobs[prefix]) return null;
   const major = majorOf(String(version));   // the new year's own row shows how its install went
   clearOutcomes(prefix, app, major);
   upd.jobs[prefix] = { kind: "install", apps: [app], app, stage: "starting", pct: 0, msg: "", label, locked: null };
   let r = null;
   try {
-    r = await installApp({ app, method: "download", prefix, version, allowUnverified, removePrevious, speechPacks,
+    r = await installApp({ app, method: "download", prefix, version, allowUnverified, removePrevious, speechPacks, noSpeechPack,
                            onEvent: (ev) => track(prefix, ev) });
     // Installed: on the new year's own row. Not installed: there is no such row, so on the app.
-    const o = outcomeFromInstall(r, { label, name });
+    const { speech, ...o } = outcomeFromInstall(r, { label, name });
+    noteSpeech(prefix, app, speech, major ? `${major}.` : null);
     upd.outcomes[o.state === "installed" && major ? ykey(prefix, app, major) : ukey(prefix, app)] = o;
   } catch (e) {
     upd.outcomes[ukey(prefix, app)] = { state: "failed", message: String(e) };
@@ -336,8 +390,11 @@ export async function runYearlyInstall({ prefix, app, name = app, version, label
 export async function runWizardInstall({ prefix, app, name, onEvent, ...choices }) {
   if (upd.jobs[prefix]) throw waitSentence(activeUpdate(upd.jobs[prefix]), upd.prefixes[prefix]);
   upd.jobs[prefix] = { kind: "install", apps: [app], app, stage: "starting", pct: 0, msg: "", label: name, locked: null };
+  clearOutcomes(prefix, app, null, [upd.speechNotes]);
   try {
-    return await installApp({ app, prefix, ...choices, onEvent: (ev) => { track(prefix, ev); onEvent?.(ev); } });
+    const r = await installApp({ app, prefix, ...choices, onEvent: (ev) => { track(prefix, ev); onEvent?.(ev); } });
+    noteSpeech(prefix, app, speechFromInstall(r, { label: name, name }));
+    return r;
   } finally {
     delete upd.jobs[prefix];
     // Mud Hut's own "in progress" may have been read during the install: read it again.

@@ -21,7 +21,7 @@ export async function loadComponent(file, { cache }) {
   mkdirSync(out, { recursive: true });
   const url = (name) => pathToFileURL(join(out, name)).href;
   const compile = (src, filename) =>
-    compileModule(src, { filename, generate: "client" }).js.code.replace(/"\$lib\/([^"]+)"/g, (_, p) => `"./${p}"`);
+    compileModule(src, { filename, generate: "client" }).js.code.replaceAll('"$lib/i18n"', '"./i18n/index.js"').replace(/"\$lib\/([^"]+)"/g, (_, p) => `"./${p}"`);
 
   // The backend: every function api.js exports, answered by fake.on.<name> and recorded.
   const names = [...readFileSync(join(lib, "api.js"), "utf8").matchAll(/export async function (\w+)/g)].map((m) => m[1]);

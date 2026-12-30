@@ -2,6 +2,7 @@
 // guard. Run: node --test src/lib/
 import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { deferred, loadComponent, settle } from "./fixtures/component-script.js";
 
 const { fake, mount, store } = await loadComponent("../routes/+page.svelte", { cache: "page" });
@@ -36,7 +37,7 @@ after(leave);
 beforeEach(() => {
   leave();
   fake.calls.length = 0;
-  upd.prefixes = {}; upd.jobs = {}; upd.outcomes = {};
+  upd.prefixes = {}; upd.jobs = {}; upd.outcomes = {}; upd.speech = false; upd.speechNotes = {};
 });
 
 test("opening All apps re-reads which apps are open", async () => {
@@ -293,4 +294,63 @@ test("Forget: a refusal keeps the prefix, and one whose folder is there leaves o
   await c.forgetPrefix(B);
   assert.deepEqual(named("removePrefix"), [["removePrefix", B]]);
   assert.equal(named("forgetMissingPrefix").length, 1);
+});
+
+// --- Speech to Text language packs --------------------------------------------------------------------------
+
+const SPEECH = JSON.parse(readFileSync(new URL("./fixtures/mudhut-speech-packs.json", import.meta.url), "utf8")).runs;
+const last = (name) => SPEECH[name].events.at(-1);
+const WIZARD = [...MH, "pickInstall", "mhConfirm", "mhEnglish", "mhSpeech", "mhCatalog"];
+const premiere = { id: "premiere", name: "Premiere Pro" };
+
+test("installing Premiere Pro asks about English first, with the plan's size, on by default", async () => {
+  const { c } = await start(WIZARD, { speechPacksSupported: () => true, installApp: ({ dryRun }) => (dryRun ? last("plan") : last("install")) });
+  assert.equal(upd.speech, true, "asked at startup");
+  c.openMudHut(); c.mhMethod = "download"; c.mhTarget = B;
+  c.mhCatalog = [premiere];
+  await c.pickInstall(c.mhCatalog[0]);
+  assert.deepEqual(c.mhConfirm.english, { bytes: 910300674, reason: null });
+  assert.deepEqual([c.mhEnglish, c.mhSpeech], [true, false]);
+});
+
+test("a finished install says that the language pack is missing; nothing is added until the button is clicked", async () => {
+  const { c } = await start(WIZARD, { installApp: ({ onEvent }) => { SPEECH["install-warning"].events.forEach((e) => onEvent(e)); return last("install-warning"); } });
+  c.openMudHut(); c.mhMethod = "download"; c.mhTarget = B;
+  await c.startInstall(premiere, { noSpeechPack: false }); await settle();
+  assert.deepEqual([c.mhInstall.phase, c.mhInstall.note, c.mhInstall.build], ["done", null, "27.0.0.88"]);
+  const { speechNoteFor } = await store("updates.svelte.js");
+  assert.equal(speechNoteFor(B, "premiere", { installed: { version: c.mhInstall.build } }).state, "missing");
+  assert.equal(named("speechPacks").length, 0);
+});
+
+test("the wizard's bar does not jump back while the language pack goes in", async () => {
+  const seen = [];
+  const { c } = await start(WIZARD, {});
+  fake.on.installApp = ({ onEvent }) => { for (const e of SPEECH.install.events) { onEvent(e); seen.push([c.mhInstall.stage, c.mhInstall.pct]); } return last("install"); };
+  c.openMudHut(); c.mhMethod = "download"; c.mhTarget = B;
+  await c.startInstall(premiere, { noSpeechPack: true });
+  assert.equal(named("installApp")[0][1].noSpeechPack, true);
+  assert.deepEqual(seen.filter((s) => s[0] === "speech-packs").map((s) => s[1]), [null, null, null, 100]);
+  assert.deepEqual(seen.at(-2), ["provision", 100]);
+});
+
+test("with an older Mud Hut the install asks only what it can do", async () => {
+  const { speech_packs, ...oldPlan } = last("plan");
+  const { c } = await start(WIZARD, { speechPacksSupported: () => false, installApp: () => oldPlan });
+  assert.equal(upd.speech, false);
+  c.openMudHut(); c.mhMethod = "download"; c.mhTarget = B;
+  c.mhCatalog = [premiere];
+  await c.pickInstall(c.mhCatalog[0]);
+  assert.equal(c.mhConfirm.english, null);
+});
+
+test("closing Collider asks first while a language is being removed", async () => {
+  const job = deferred();
+  const { c, close } = await start(["busyJobs"], { speechPacks: () => job.promise });
+  const { runSpeechPacks } = await store("updates.svelte.js");
+  const done = runSpeechPacks({ prefix: B, action: "remove", app: "premiere", name: "Premiere Pro", version: "26.5.2.5", langs: ["pt"], names: ["Portuguese"] });
+  assert.match(c.busyJobs()[0], /^Speech to Text \(Portuguese\) for Premiere Pro is being removed from “Adobe 2026”/);
+  assert.equal(close(), true);
+  job.resolve(last("remove")); await done;
+  assert.equal(close(), false);
 });

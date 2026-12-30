@@ -688,6 +688,7 @@ pub async fn install_app(
     version: Option<String>,
     allow_unverified: Option<bool>,
     speech_packs: Option<bool>,
+    no_speech_pack: Option<bool>,
     remove_previous: Option<String>,
     dry_run: Option<bool>,
     on_event: tauri::ipc::Channel<Value>,
@@ -696,6 +697,7 @@ pub async fn install_app(
         version,
         allow_unverified: allow_unverified.unwrap_or(false),
         speech_packs: speech_packs.unwrap_or(false),
+        no_speech_pack: no_speech_pack.unwrap_or(false),
         remove_previous,
         dry_run: dry_run.unwrap_or(false),
     };
@@ -726,6 +728,35 @@ pub async fn remove_adobe_app(
 ) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         crate::mudhut::remove_stream(&app, &prefix, version.as_deref(), dry_run, |ev| {
+            let _ = on_event.send(ev);
+        })
+        .map_err(estr)
+    })
+    .await
+    .map_err(estr)?
+}
+
+/// Whether the installed Mud Hut has `speech-packs`; `false` hides everything about language packs.
+#[tauri::command]
+pub async fn speech_packs_supported() -> Result<bool, String> {
+    off_main(|| Ok(crate::mudhut::speech_packs_supported())).await
+}
+
+/// The Speech to Text language packs of an installed Premiere Pro or Media Encoder (`mudhut
+/// speech-packs`, see mudhut::speech_packs_stream), streaming events to `on_event`. `action`: "list",
+/// "add" or "remove"; `langs`: the languages the user clicked. Resolves with Mud Hut's terminal object
+/// as data (`result`, or `error` with `ok:false`).
+#[tauri::command]
+pub async fn speech_packs(
+    action: String,
+    langs: Vec<String>,
+    prefix: String,
+    app: String,
+    version: Option<String>,
+    on_event: tauri::ipc::Channel<Value>,
+) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::mudhut::speech_packs_stream(&action, &langs, &prefix, &app, version.as_deref(), |ev| {
             let _ = on_event.send(ev);
         })
         .map_err(estr)

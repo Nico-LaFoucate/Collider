@@ -11,19 +11,22 @@
   import LogHost from "$lib/LogHost.svelte";
   import PrefixSwitcher from "$lib/PrefixSwitcher.svelte";
   import { shortPath } from "$lib/prefix-path.js";
-  import { versionChoice, untestedOnlyChoice, mudHutTarget, newPrefixPath, UNTESTED_HELP } from "$lib/install-choice.js";
+  import { versionChoice, untestedOnlyChoice, englishOption, mudHutTarget, newPrefixPath, UNTESTED_HELP } from "$lib/install-choice.js";
   import { updateSummary, shouldUpdateAgain, uninstallSummary } from "$lib/neutron-logic.js";
   import UpdateDialog from "$lib/UpdateDialog.svelte";
   import RemoveDialog from "$lib/RemoveDialog.svelte";
+  import SpeechDialog from "$lib/SpeechDialog.svelte";
+  import SpeechNote from "$lib/SpeechNote.svelte";
   import ReportDialog from "$lib/ReportDialog.svelte";
   import PluginsPanel from "$lib/PluginsPanel.svelte";
   import SupportPanel from "$lib/SupportPanel.svelte";
   import { upd, startUpdateChecks, stopUpdateChecks, setUpdateHooks, check, checkNow,
-           runUpdate, runYearlyInstall, runWizardInstall, targetLabels, anyJob, outcomeFor, ukey } from "$lib/updates.svelte.js";
+           runUpdate, runYearlyInstall, runWizardInstall, targetLabels, anyJob, outcomeFor, checkSpeechSupport, ukey } from "$lib/updates.svelte.js";
   import { plug } from "$lib/plugin-job.svelte.js";
   import { updateAllPlan, updateChoices, hasVerifiedUpdate, prefixSummary, readyCount, activeUpdate, waitSentence,
            cardView, joinNames, installedLabel, targetLabel, upToSize, downloadDetail, prefixError,
-           SPEECH_APPS, SPEECH_LABEL, SPEECH_HELP, rowKey } from "$lib/updates-logic.js";
+           SPEECH_APPS, SPEECH_LABEL, SPEECH_HELP, SPEECH_ENGLISH_HELP, speechEnglishLabel, speechFlags, installNote,
+           nextProgress, stageLabel, rowKey } from "$lib/updates-logic.js";
   import { open } from "@tauri-apps/plugin-dialog";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { onMount, onDestroy } from "svelte";
@@ -69,6 +72,8 @@
       if (j.kind === "install") {
         jobs.push(t("{app} is installing in “{prefix}”. If you close Collider now, the install can stop partway, and you would need to start it again.",
                    { app: j.label, prefix: pname }));
+      } else if (j.kind === "remove") {
+        jobs.push(t("{app} is being removed from “{prefix}”. Close Collider after that finishes.", { app: j.label, prefix: pname }));
       } else {
         const names = joinNames(j.apps.map((id) => upd.prefixes[p]?.apps?.find((a) => a.id === id)?.name ?? id));
         if (j.later) {
@@ -287,14 +292,14 @@
     }
   }
 
-  // The speech-to-text languages (Premiere Pro and Media Encoder, about 14.5 GB) are a choice,
-  // off by default as in Creative Cloud (DECISIONS C70), so those downloads stop at a confirm
-  // step first.
+  // The Speech to Text languages are a choice, so Premiere Pro and Media Encoder stop at a confirm step first: English comes
+  // with Premiere Pro unless it is unchecked, all 16 are off by default.
   // A download install also offers a choice of version when Adobe has a newer build than the newest
   // one Neutron has tested (his call, 2026-10-24): the tested one is the default, the newer one is
   // the user's informed choice. Mud Hut's plan (a dry run, nothing downloaded) says which applies.
   let mhConfirm = $state(null);      // the catalog app awaiting a choice, with `choice` (install-choice.js)
-  let mhSpeech = $state(false);
+  let mhSpeech = $state(false);      // all 16 languages
+  let mhEnglish = $state(true);      // the English pack Premiere Pro comes with
   let mhVersion = $state("tested");  // "tested" | "newest"
   let mhPlanning = $state(null);     // the app whose plan is being fetched
   async function pickInstall(app) {
@@ -302,9 +307,11 @@
     mhPlanning = app;
     let choice = null;
     let refusal = null;   // Mud Hut's error event, if the plan fails
+    let plan = null;
     try {
-      choice = versionChoice(await installApp({ app: app.id, method: "download", prefix: mhTarget, dryRun: true,
-                                                onEvent: (ev) => { if (ev.event === "error") refusal = ev; } }));
+      plan = await installApp({ app: app.id, method: "download", prefix: mhTarget, dryRun: true,
+                                onEvent: (ev) => { if (ev.event === "error") refusal = ev; } });
+      choice = versionChoice(plan);
     } catch {
       // Only Mud Hut's "nothing tested is offered" changes the flow. Any other failure (an older
       // Mud Hut without the plan's fields, a network hiccup) installs as before; the install
@@ -314,13 +321,14 @@
     if (mhPlanning !== app) return;        // the user left the screen meanwhile
     mhPlanning = null;
     if (choice || SPEECH_APPS.includes(app.id)) {
-      mhConfirm = { ...app, choice };
+      mhConfirm = { ...app, choice, english: englishOption(plan, app.id, upd.speech) };
       mhSpeech = false;
+      mhEnglish = true;
       mhVersion = choice?.tested ? "tested" : "newest";
     } else startInstall(app);
   }
 
-  async function startInstall(app, { speechPacks = false, allowUnverified = false } = {}) {
+  async function startInstall(app, { speechPacks = false, noSpeechPack = false, allowUnverified = false } = {}) {
     if (mhInstall.phase === "installing") return;
     mhConfirm = null;
     const method = mhMethod;
@@ -333,12 +341,10 @@
       const target = await installTarget(mhTarget);
       mhInstall.prefix = target;
       const r = await runWizardInstall({
-        app: app.id, name: app.name, method, prefix: target, source, speechPacks, allowUnverified,
+        app: app.id, name: app.name, method, prefix: target, source, speechPacks, noSpeechPack, allowUnverified,
         onEvent: (ev) => {
           if (ev.event === "progress") {
-            if (ev.stage) mhInstall.stage = ev.stage;
-            if (typeof ev.pct === "number") mhInstall.pct = ev.pct;
-            if (ev.msg) mhInstall.msg = ev.msg;
+            Object.assign(mhInstall, nextProgress(mhInstall, ev));
             mhInstall.detail = downloadDetail(ev);
           } else if (ev.event === "note" && ev.msg) {
             mhInstall.msg = ev.msg;
@@ -353,7 +359,7 @@
         return;
       }
       mhInstall = { ...mhInstall, phase: "done",
-                    note: r?.exit ? (r.message ?? r.reason ?? null) : null };
+                    note: installNote(r), build: r?.version ?? r?.product_version ?? null };
       // Point the Apps view at the freshly-installed prefix AND persist it — an install into a
       // non-default location used to be forgotten on restart, leaving the library empty.
       await adoptPrefix(target);
@@ -394,6 +400,7 @@
   let prefError = $state(null);         // a setting or icon import that failed, shown on the Preferences page
 
   async function loadVersions() {
+    checkSpeechSupport();   // of the Mud Hut that is installed now
     try { vers = await versions(); } catch (_) { vers = { cli: null }; }
   }
 
@@ -602,6 +609,7 @@
   // request and opens the ONE dialog; confirming runs Mud Hut through the shared store.
   let udReq = $state(null);
   let rmReq = $state(null);          // "Remove…" from an app card: { prefix, app, row, version } (RemoveDialog)
+  let spReq = $state(null);          // "Speech to Text languages…": { prefix, app, row, version } (SpeechDialog)
   let reportOpen = $state(false);   // "Copy details" (ReportDialog): `neutron report` for the selected prefix
   const prefixName = (p) => prefixes.find((x) => x.path === p)?.name ?? p;
   const neutronBusy = $derived(nrun.phase === "running");
@@ -1271,7 +1279,8 @@
       {#each listed ? apps : [] as app (ukey(prefix, app.id))}
         <AppCard {app} {prefix} {info} {neutronBusy} row={listView}
                  onupdate={(action, row) => openUpdate(prefix, action, row)} onexit={onAppExit}
-                 onremove={(row, version) => (rmReq = { prefix, app: { id: app.id, name: row.name ?? app.name }, row, version })} />
+                 onremove={(row, version) => (rmReq = { prefix, app: { id: app.id, name: row.name ?? app.name }, row, version })}
+                 onspeech={(row, version) => (spReq = { prefix, app: { id: app.id, name: row.name ?? app.name }, row, version })} />
       {/each}
       {#if !listed}
         {#if refreshing}<div class="empty-apps">{$tr('Loading apps…')}</div>{/if}
@@ -1590,6 +1599,7 @@
                           {/if}
                           {#if cv.note}<div class="updv-note {cv.noteCls}">{cv.note}</div>{/if}
                           {#if cv.log}<div class="updv-note">{$tr('Log:')} <span class="sel">{cv.log}</span></div>{/if}
+                          {#if !cv.progress}<SpeechNote prefix={p.path} id={row.id} {row} />{/if}
                         </div>
                         <div class="updv-acts">
                           {#if cv.button}
@@ -1656,8 +1666,9 @@
           {#if mhInstall.phase === "installing"}
             <div class="signin-card">
               <div class="signin-h">{$tr("Installing {name}…", { name: mhInstall.name })}</div>
-              <div class="install-stage">{mhInstall.stage || $tr("starting")}</div>
-              <div class="progress"><div class="bar" style="width: {mhInstall.pct}%"></div></div>
+              <div class="install-stage" class:named={mhInstall.stage === "speech-packs"}>{mhInstall.stage === "speech-packs"
+                ? stageLabel(mhInstall.stage, $tr) : mhInstall.stage || $tr("starting")}</div>
+              <div class="progress"><div class="bar" class:indet={mhInstall.pct === null} style="width: {mhInstall.pct ?? 100}%"></div></div>
               <!-- Waiting for apps to close: Mud Hut's sentence names them, so it is shown whole. -->
               <div class="install-msg" class:install-wait={mhInstall.stage === "waiting"}>{mhInstall.msg}</div>
               {#if mhInstall.detail}<div class="install-msg">{mhInstall.detail}</div>{/if}
@@ -1673,6 +1684,8 @@
               <div class="signin-h">✓ {$tr("{name} installed", { name: mhInstall.name })}</div>
               <div class="signin-d">{$tr('Installed into')} {mhInstall.prefix}{$tr('. It now appears in')} <b>{$tr('Apps')}</b>{$tr(' — launch it there and sign in inside the app, the same as on Windows.')}</div>
               {#if mhInstall.note}<div class="signin-d warn">{mhInstall.note}</div>{/if}
+              <div class="mh-speech"><SpeechNote prefix={mhInstall.prefix} id={mhInstall.app} progress
+                row={mhInstall.build ? { id: mhInstall.app, installed: { version: mhInstall.build } } : null} /></div>
               <button class="primary" onclick={() => { resetInstall(); openApps(); }}>{$tr('Go to Apps')}</button>
               <button class="ghost" onclick={resetInstall}>{$tr('Install another')}</button>
             </div>
@@ -1706,6 +1719,17 @@
                   </span>
                 </label>
               {/if}
+              {#if mhConfirm.english}
+                <label class="speech-opt">
+                  <!-- All languages include it: then it is checked and cannot be changed. -->
+                  <input type="checkbox" checked={mhEnglish || mhSpeech} disabled={mhSpeech}
+                         onchange={(e) => (mhEnglish = e.currentTarget.checked)} />
+                  <span>{speechEnglishLabel(mhConfirm.english.bytes, $tr)}
+                    <span class="speech-help" class:warn={!!mhConfirm.english.reason}>{mhConfirm.english.reason
+                      ? $tr("It would be left out now: {reason}.", { reason: mhConfirm.english.reason }) : $tr(SPEECH_ENGLISH_HELP)}</span>
+                  </span>
+                </label>
+              {/if}
               {#if SPEECH_APPS.includes(mhConfirm.id)}
                 <label class="speech-opt">
                   <input type="checkbox" bind:checked={mhSpeech} />
@@ -1714,7 +1738,7 @@
                   </span>
                 </label>
               {/if}
-              <button class="primary" onclick={() => startInstall(mhConfirm, { speechPacks: mhSpeech, allowUnverified: mhVersion === "newest" })}>{$tr('Install')}</button>
+              <button class="primary" onclick={() => startInstall(mhConfirm, { ...speechFlags({ english: !mhConfirm.english || mhEnglish, all: mhSpeech }), allowUnverified: mhVersion === "newest" })}>{$tr('Install')}</button>
               <button class="ghost" onclick={() => (mhConfirm = null)}>{$tr('Back')}</button>
             </div>
           {:else if mhMethod === "download"}
@@ -2071,6 +2095,10 @@
                   onclose={() => (rmReq = null)} />
   {/if}
 
+  {#if spReq}
+    <SpeechDialog req={spReq} prefixName={prefixName(spReq.prefix)} onclose={() => (spReq = null)} />
+  {/if}
+
   <LogHost />
 
   {#if reportOpen}
@@ -2299,6 +2327,7 @@
 
   /* --- Mud Hut install wizard --- */
   .install-stage { font-size: 12px; text-transform: capitalize; color: #8fd0ff; font-weight: 600; }
+  .install-stage.named { text-transform: none; }
   .install-msg { font-size: 11.5px; color: rgba(255,255,255,0.5); min-height: 1.2em;
     max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .install-msg.install-wait { white-space: normal; color: #f2c374; line-height: 1.45; }
@@ -2306,6 +2335,9 @@
     background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.08); }
   .progress .bar { height: 100%; background: linear-gradient(90deg, #2f7fd6, #31a8ff);
     transition: width 0.3s ease; }
+  .progress .bar.indet { animation: barpulse 1.6s infinite; }
+  @keyframes barpulse { 0%,100% { opacity: 0.75; } 50% { opacity: 0.35; } }
+  .mh-speech { align-self: stretch; }
   .mh-target { display: flex; flex-direction: column; gap: 5px; width: 100%; text-align: left; }
   .mh-target label { font-size: 11px; color: rgba(255,255,255,0.5); }
   .mh-target select { width: 100%; box-sizing: border-box; }
@@ -2420,6 +2452,7 @@
                 color: rgba(255,255,255,0.85); cursor: pointer; line-height: 1.45; }
   .speech-opt input { accent-color: #9a5cf5; margin-top: 3px; }
   .speech-help { display: block; font-size: 11.5px; color: rgba(255,255,255,0.45); }
+  .speech-help.warn { color: #f0b84a; }
 
   /* --- modal dialogs (close guard) --------------------------------------------------- */
   .modal-back { position: fixed; inset: 0; z-index: 200; background: rgba(0,0,0,0.55);

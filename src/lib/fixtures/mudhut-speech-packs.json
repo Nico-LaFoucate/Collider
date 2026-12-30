@@ -1,0 +1,103 @@
+{
+ "about": "What Mud Hut (branch speech-packs, 1093f76) prints with --json. real: captured from that build on a skeleton prefix without network (ledger notes left out, paths shortened to /lab); the others are written from its source (speechpacks.rs, download.rs, update.rs).",
+ "runs": {
+  "list": {"real": true, "args": ["speech-packs", "list", "--app", "premiere", "--version", "2026", "--prefix", "/lab/A"], "exit": 0, "events": [
+    {"apps": [{"app": "premiere", "base": "26.0", "name": "Premiere Pro", "packs": [{"automatic_on_windows": false, "dir": null, "download_bytes": 902208649, "installed_bytes": 902152367, "lang": "yue", "name": "Cantonese Chinese", "state": "available"}, {"automatic_on_windows": false, "dir": null, "download_bytes": 904574435, "installed_bytes": 904517115, "lang": "cmn", "name": "Chinese", "state": "available"}, {"automatic_on_windows": false, "dir": null, "download_bytes": 903870187, "installed_bytes": 903814293, "lang": "da", "name": "Danish", "state": "available"}, {"automatic_on_windows": false, "dir": null, "download_bytes": 914970578, "installed_bytes": 914913405, "lang": "nl", "name": "Dutch", "state": "available"}, {"automatic_on_windows": true, "dir": null, "download_bytes": 910300674, "installed_bytes": 910242185, "lang": "en", "name": "English", "state": "available"}, {"automatic_on_windows": false, "dir": null, "download_bytes": 891591792, "installed_bytes": 891536189, "lang": "fr", "name": "French", "state": "available"}, {"automatic_on_windows": false, "dir": null, "download_bytes": 922283456, "installed_bytes": 922225949, "lang": "de", "name": "German", "state": "available"}, {"automatic_on_windows": false, "dir": null, "download_bytes": 919558449, "installed_bytes": 919501207, "lang": "hi", "name": "Hindi", "state": "available"}, {"automatic_on_windows": false, "dir": null, "download_bytes": 906974116, "installed_bytes": 906917325, "lang": "it", "name": "Italian", "state": "available"}, {"automatic_on_windows": false, "dir": null, "download_bytes": 917944253, "installed_bytes": 917887179, "lang": "ja", "name": "Japanese", "state": "available"}, {"automatic_on_windows": false, "dir": null, "download_bytes": 897447321, "installed_bytes": 897391861, "lang": "ko", "name": "Korean", "state": "available"}, {"automatic_on_windows": false, "dir": null, "download_bytes": 868885208, "installed_bytes": 868830489, "lang": "no", "name": "Norwegian", "state": "available"}, {"automatic_on_windows": false, "dir": null, "download_bytes": 895080806, "installed_bytes": 895024743, "lang": "pt", "name": "Portuguese", "state": "available"}, {"automatic_on_windows": false, "dir": null, "download_bytes": 958704542, "installed_bytes": 958645287, "lang": "ru", "name": "Russian", "state": "available"}, {"automatic_on_windows": false, "dir": null, "download_bytes": 913314108, "installed_bytes": 913256877, "lang": "es", "name": "Spanish", "state": "available"}, {"automatic_on_windows": false, "dir": null, "download_bytes": 857405164, "installed_bytes": 857350945, "lang": "sv", "name": "Swedish", "state": "available"}], "packs_complete": true, "version": "26.5.2.5", "year": "2026"}], "copied_without_record": ["Premiere Pro 2025"], "event": "result", "ok": true, "prefix": "/lab/A"}
+  ]},
+  "list-offline": {"real": true, "args": ["speech-packs", "list", "--app", "premiere", "--version", "2027", "--prefix", "/lab/A"], "exit": 0, "events": [
+    {"apps": [{"app": "premiere", "base": "27.0", "name": "Premiere Pro", "packs": [{"dir": "/lab/A/drive_c/Program Files/Common Files/Adobe/Premiere Pro/27.0/SpeechESL/2.2.11/en", "download_bytes": null, "installed_bytes": null, "lang": "en", "name": null, "state": "unrecorded"}], "packs_complete": false, "version": "27.0.0.88", "year": "2027"}], "copied_without_record": ["Premiere Pro 2025"], "event": "result", "ok": true, "prefix": "/lab/A"}
+  ]},
+  "list-two-versions": {"real": true, "args": ["speech-packs", "list", "--app", "premiere", "--prefix", "/lab/A"], "exit": 0, "events": [
+    {"apps": [{"app": "premiere", "base": "26.0", "name": "Premiere Pro", "packs": [{"automatic_on_windows": false, "dir": null, "download_bytes": 902208649, "installed_bytes": 902152367, "lang": "yue", "name": "Cantonese Chinese", "state": "available"}, {"automatic_on_windows": false, "dir": null, "download_bytes": 904574435, "installed_bytes": 904517115, "lang": "cmn", "name": "Chinese", "state": "available"}, {"automatic_on_windows": false, "dir": null, "download_bytes": 903870187, "installed_bytes": 903814293, "lang": "da", "name": "Danish", "state": "available"}, {"automatic_on_windows": false, "dir": null, "download_bytes": 914970578, "installed_bytes": 914913405, "lang": "nl", "name": "Dutch", "state": "available"}, {"automatic_on_windows": true, "dir": null, "download_bytes": 910300674, "installed_bytes": 910242185, "lang": "en", "name": "English", "state": "available"}, {"automatic_on_windows": false, "dir": null, "download_bytes": 891591792, "installed_bytes": 891536189, "lang": "fr", "name": "French", "state": "available"}, {"automatic_on_windows": false, "dir": null, "download_bytes": 922283456, "installed_bytes": 922225949, "lang": "de", "name": "German", "state": "available"}, {"automatic_on_windows": false, "dir": null, "download_bytes": 919558449, "installed_bytes": 919501207, "lang": "hi", "name": "Hindi", "state": "available"}, {"automatic_on_windows": false, "dir": null, "download_bytes": 906974116, "installed_bytes": 906917325, "lang": "it", "name": "Italian", "state": "available"}, {"automatic_on_windows": false, "dir": null, "download_bytes": 917944253, "installed_bytes": 917887179, "lang": "ja", "name": "Japanese", "state": "available"}, {"automatic_on_windows": false, "dir": null, "download_bytes": 897447321, "installed_bytes": 897391861, "lang": "ko", "name": "Korean", "state": "available"}, {"automatic_on_windows": false, "dir": null, "download_bytes": 868885208, "installed_bytes": 868830489, "lang": "no", "name": "Norwegian", "state": "available"}, {"automatic_on_windows": false, "dir": null, "download_bytes": 895080806, "installed_bytes": 895024743, "lang": "pt", "name": "Portuguese", "state": "available"}, {"automatic_on_windows": false, "dir": null, "download_bytes": 958704542, "installed_bytes": 958645287, "lang": "ru", "name": "Russian", "state": "available"}, {"automatic_on_windows": false, "dir": null, "download_bytes": 913314108, "installed_bytes": 913256877, "lang": "es", "name": "Spanish", "state": "available"}, {"automatic_on_windows": false, "dir": null, "download_bytes": 857405164, "installed_bytes": 857350945, "lang": "sv", "name": "Swedish", "state": "available"}], "packs_complete": true, "version": "26.5.2.5", "year": "2026"}, {"app": "premiere", "base": "27.0", "name": "Premiere Pro", "packs": [{"dir": "/lab/A/drive_c/Program Files/Common Files/Adobe/Premiere Pro/27.0/SpeechESL/2.2.11/en", "download_bytes": null, "installed_bytes": null, "lang": "en", "name": null, "state": "unrecorded"}], "packs_complete": false, "version": "27.0.0.88", "year": "2027"}], "copied_without_record": ["Premiere Pro 2025"], "event": "result", "ok": true, "prefix": "/lab/A"}
+  ]},
+  "list-copied": {"real": true, "args": ["speech-packs", "list", "--app", "premiere", "--version", "2025", "--prefix", "/lab/A"], "exit": 0, "events": [
+    {"apps": [], "copied_without_record": ["Premiere Pro 2025"], "event": "result", "ok": true, "prefix": "/lab/A"}
+  ]},
+  "ambiguous": {"real": true, "args": ["speech-packs", "add", "en", "--app", "premiere", "--prefix", "/lab/A"], "exit": 1, "events": [
+    {"code": "ambiguous", "event": "error", "exit": 1, "message": "Premiere Pro is installed more than once here: 2026 (26.5.2.5), 2027 (27.0.0.88). Say which with --version (e.g. --version 2026). Nothing was changed.", "prefix_changed": false, "versions": ["26.5.2.5", "27.0.0.88"]}
+  ]},
+  "unknown-language": {"real": true, "args": ["speech-packs", "add", "xx", "--app", "premiere", "--version", "26.5.2.5", "--prefix", "/lab/A"], "exit": 1, "events": [
+    {"code": "unknown-language", "event": "error", "exit": 1, "languages": ["yue", "cmn", "da", "nl", "en", "fr", "de", "hi", "it", "ja", "ko", "no", "pt", "ru", "es", "sv"], "message": "Premiere Pro has no speech-to-text pack for \"xx\". There are: yue (Cantonese Chinese), cmn (Chinese), da (Danish), nl (Dutch), en (English), fr (French), de (German), hi (Hindi), it (Italian), ja (Japanese), ko (Korean), no (Norwegian), pt (Portuguese), ru (Russian), es (Spanish), sv (Swedish). Nothing was changed.", "prefix_changed": false}
+  ]},
+  "network": {"real": true, "args": ["speech-packs", "add", "pt", "--app", "premiere", "--version", "2027", "--prefix", "/lab/A"], "exit": 5, "events": [
+    {"code": "network", "event": "error", "exit": 5, "message": "Couldn't get the list of speech-to-text packs for Premiere Pro 2027 (27.0.0.88) from Adobe. Nothing was changed.", "prefix_changed": false}
+  ]},
+  "not-installed": {"real": true, "args": ["speech-packs", "remove", "pt", "--app", "premiere", "--version", "2027", "--prefix", "/lab/A"], "exit": 1, "events": [
+    {"code": "not-installed", "event": "error", "exit": 1, "message": "Premiere Pro 2027 (27.0.0.88) has no speech-to-text pack \"pt\". It has none. Nothing was changed.", "prefix_changed": false}
+  ]},
+  "not-recorded": {"real": true, "args": ["speech-packs", "add", "en", "--app", "premiere", "--version", "2025", "--prefix", "/lab/A"], "exit": 1, "events": [
+    {"code": "not-recorded", "event": "error", "exit": 1, "message": "Premiere Pro 2025 was copied without Adobe's records, so Adobe's installer cannot add a speech-to-text pack to it. Update it with Mud Hut first (that records it), or install it with `--method download`. Nothing was changed.", "prefix_changed": false}
+  ]},
+  "add": {"real": false, "args": ["speech-packs", "add", "pt", "--app", "premiere", "--version", "26.5.2.5", "--prefix", "/lab/A"], "exit": 0, "events": [
+    {"event": "prefix_lock", "held": false},
+    {"event": "progress", "stage": "download", "pct": 12, "msg": "Portuguese", "bytes_done": 107409696, "bytes_total": 895080806, "bytes_per_sec": 41000000},
+    {"event": "progress", "stage": "download", "pct": 48, "msg": "Portuguese", "bytes_done": 429638786, "bytes_total": 895080806, "bytes_per_sec": 41000000},
+    {"event": "progress", "stage": "download", "pct": 91, "msg": "Portuguese", "bytes_done": 814523533, "bytes_total": 895080806, "bytes_per_sec": 41000000},
+    {"event": "progress", "stage": "download", "pct": 100, "msg": "downloaded + verified"},
+    {"event": "prefix_lock", "held": true},
+    {"event": "progress", "stage": "prereqs", "pct": 5, "msg": "preparing the prefix for Adobe's installer"},
+    {"event": "progress", "stage": "install", "pct": 45, "msg": "adding Portuguese to Premiere Pro 2026 (26.5.2.5) (Adobe's installer)"},
+    {"event": "progress", "stage": "install", "pct": 28, "msg": "Adobe's installer · 1 tasks done · 402 MB in the app folder · 0m20s elapsed"},
+    {"event": "progress", "stage": "install", "pct": 90, "msg": "Adobe's installer is writing its records"},
+    {"event": "progress", "stage": "provision", "pct": 95, "msg": "neutron prefix provision"},
+    {"event": "result", "app": "premiere", "name": "Premiere Pro", "version": "26.5.2.5", "year": "2026", "base": "26.0", "ok": true, "prefix": "/lab/A", "added": [{"lang": "pt", "name": "Portuguese", "module": "PPRO-esl_lp_pt", "dir": "/lab/A/drive_c/Program Files/Common Files/Adobe/Premiere Pro/26.0/SpeechESL/2.1.9/pt"}], "already_installed": [], "provisioned": true}
+  ]},
+  "add-waiting": {"real": false, "args": ["speech-packs", "add", "pt", "--app", "premiere", "--version", "26.5.2.5", "--prefix", "/lab/A"], "exit": 0, "events": [
+    {"event": "prefix_lock", "held": false},
+    {"event": "progress", "stage": "download", "pct": 12, "msg": "Portuguese", "bytes_done": 107409696, "bytes_total": 895080806, "bytes_per_sec": 41000000},
+    {"event": "progress", "stage": "download", "pct": 48, "msg": "Portuguese", "bytes_done": 429638786, "bytes_total": 895080806, "bytes_per_sec": 41000000},
+    {"event": "progress", "stage": "download", "pct": 91, "msg": "Portuguese", "bytes_done": 814523533, "bytes_total": 895080806, "bytes_per_sec": 41000000},
+    {"event": "progress", "stage": "download", "pct": 100, "msg": "downloaded + verified"},
+    {"event": "progress", "stage": "waiting", "pct": 100, "msg": "Speech to Text (Portuguese) is downloaded. Close Premiere Pro to finish."}
+  ]},
+  "add-already": {"real": false, "args": ["speech-packs", "add", "pt", "--app", "premiere", "--version", "26.5.2.5", "--prefix", "/lab/A"], "exit": 0, "events": [
+    {"event": "result", "app": "premiere", "name": "Premiere Pro", "version": "26.5.2.5", "year": "2026", "base": "26.0", "ok": true, "prefix": "/lab/A", "added": [], "already_installed": ["pt"]}
+  ]},
+  "remove": {"real": false, "args": ["speech-packs", "remove", "pt", "--app", "premiere", "--version", "26.5.2.5", "--prefix", "/lab/A"], "exit": 0, "events": [
+    {"event": "progress", "stage": "remove", "pct": 20, "msg": "removing Portuguese from Premiere Pro 2026 (26.5.2.5) with Adobe's uninstaller"},
+    {"event": "progress", "stage": "provision", "pct": 80, "msg": "neutron prefix provision"},
+    {"event": "result", "app": "premiere", "name": "Premiere Pro", "version": "26.5.2.5", "year": "2026", "base": "26.0", "ok": true, "prefix": "/lab/A", "removed": [{"lang": "pt", "name": "Portuguese", "module": "PPRO-esl_lp_pt"}], "provisioned": true}
+  ]},
+  "app-running": {"real": false, "args": ["speech-packs", "remove", "pt", "--app", "premiere", "--version", "26.5.2.5", "--prefix", "/lab/A"], "exit": 3, "events": [
+    {"event": "error", "code": "app-running", "exit": 3, "message": "Close Premiere Pro first. Nothing was changed.", "prefix_changed": false, "apps_running": ["Premiere Pro"]}
+  ]},
+  "download-failed": {"real": false, "args": ["speech-packs", "add", "pt", "--app", "premiere", "--version", "26.5.2.5", "--prefix", "/lab/A"], "exit": 5, "events": [
+    {"event": "error", "code": "download-failed", "exit": 5, "message": "The download from Adobe failed (GET https://cdn-ffc.oobesaas.adobe.com/pt.zip: timed out). Nothing was changed; the next try goes on where this one stopped.", "prefix_changed": false}
+  ]},
+  "install-failed": {"real": false, "args": ["speech-packs", "add", "pt", "--app", "premiere", "--version", "26.5.2.5", "--prefix", "/lab/A"], "exit": 1, "events": [
+    {"event": "error", "code": "install-failed", "exit": 1, "message": "Adobe's installer did not add Portuguese. Premiere Pro is as it was before. Try again; the pack is downloaded anew.\nHDPIM stopped with error 182", "prefix_changed": false, "added": []}
+  ]},
+  "already-installed": {"real": false, "args": ["install", "premiere", "--method", "download", "--prefix", "/lab/A", "--speech-pack", "pt"], "exit": 1, "events": [
+    {"event": "error", "code": "already-installed", "exit": 1, "message": "Premiere Pro 26.5.2.5 is already installed. Add its speech-to-text packs with `mudhut speech-packs add pt --app premiere --version 26 --prefix /lab/A`. Nothing was changed.", "prefix_changed": false, "command": "mudhut speech-packs add pt --app premiere --version 26 --prefix /lab/A"}
+  ]},
+  "plan": {"real": false, "args": ["install", "premiere", "--method", "download", "--prefix", "/lab/A", "--dry-run"], "exit": 0, "events": [
+    {"event": "result", "ok": true, "dry_run": true, "method": "download", "app": "premiere", "product_version": "26.5.2.5", "base_version": "26.0", "verified": true, "newest": "27.0.1.7", "label": "26.5.2", "newest_label": "27.0.1", "packages": 31, "download_bytes": 4790300674, "modules": ["PPRO-esl_lp_en"], "skipped_modules": [], "dependencies": ["ACR"], "prefix": "/lab/A", "speech_packs": {"not_added": [], "would_add": [{"lang": "en", "name": "English", "module": "PPRO-esl_lp_en", "download_bytes": 910300674, "installed_bytes": 910242185}]}}
+  ]},
+  "plan-full-disk": {"real": false, "args": ["install", "premiere", "--method", "download", "--prefix", "/lab/A", "--dry-run"], "exit": 0, "events": [
+    {"event": "result", "ok": true, "dry_run": true, "method": "download", "app": "premiere", "product_version": "26.5.2.5", "base_version": "26.0", "verified": true, "newest": "27.0.1.7", "label": "26.5.2", "newest_label": "27.0.1", "packages": 31, "download_bytes": 4790300674, "modules": ["PPRO-esl_lp_en"], "skipped_modules": [], "dependencies": ["ACR"], "prefix": "/lab/A", "speech_packs": {"not_added": [{"lang": "en", "name": "English", "module": "PPRO-esl_lp_en", "download_bytes": 910300674, "installed_bytes": 910242185}], "would_add": [], "reason": "there is not enough free disk space for it", "command": "mudhut speech-packs add en --app premiere --version 27 --prefix /lab/A"}, "warning": "Premiere Pro 26.5.2 would be installed without the Speech to Text pack for English: there is not enough free disk space for it. Add it later with: mudhut speech-packs add en --app premiere --version 27 --prefix /lab/A"}
+  ]},
+  "install": {"real": false, "args": ["install", "premiere", "--method", "download", "--prefix", "/lab/A"], "exit": 0, "events": [
+    {"event": "progress", "stage": "download", "pct": 100, "msg": "downloaded + verified"},
+    {"event": "progress", "stage": "install", "pct": 45, "msg": "HDPIM decrypt + install (this takes minutes)"},
+    {"event": "progress", "stage": "install", "pct": 85, "msg": "Adobe's installer · 40 tasks done"},
+    {"event": "progress", "stage": "verify", "pct": 95, "msg": "checking the decrypted binary"},
+    {"event": "progress", "stage": "install", "pct": 100, "msg": "installed"},
+    {"event": "progress", "stage": "speech-packs", "pct": 50, "msg": "adding Speech to Text (English) to Premiere Pro 2027 (27.0.0.88)"},
+    {"event": "progress", "stage": "install", "pct": 25, "msg": "Adobe's installer · 0 tasks done"},
+    {"event": "progress", "stage": "install", "pct": 90, "msg": "Adobe's installer is writing its records"},
+    {"event": "progress", "stage": "speech-packs", "pct": 100, "msg": "added"},
+    {"event": "progress", "stage": "provision", "pct": 100, "msg": "neutron prefix provision"},
+    {"event": "result", "ok": true, "method": "download", "app": "premiere", "version": "27.0.0.88", "prefix": "/lab/A", "exe": "/lab/A/drive_c/Program Files/Adobe/Adobe Premiere Pro 2027/Adobe Premiere Pro.exe", "removed_previous": [], "provisioned": true, "speech_packs": {"not_added": [], "added": [{"lang": "en", "name": "English", "module": "PPRO-esl_lp_en", "download_bytes": 910300674, "installed_bytes": 910242185}]}}
+  ]},
+  "install-warning": {"real": false, "args": ["install", "premiere", "--method", "download", "--prefix", "/lab/A"], "exit": 0, "events": [
+    {"event": "progress", "stage": "download", "pct": 100, "msg": "downloaded + verified"},
+    {"event": "progress", "stage": "install", "pct": 100, "msg": "installed"},
+    {"event": "progress", "stage": "provision", "pct": 100, "msg": "neutron prefix provision"},
+    {"event": "result", "ok": true, "method": "download", "app": "premiere", "version": "27.0.0.88", "prefix": "/lab/A", "exe": "/lab/A/drive_c/Program Files/Adobe/Adobe Premiere Pro 2027/Adobe Premiere Pro.exe", "removed_previous": [], "provisioned": true, "speech_packs": {"not_added": [{"lang": "en", "name": "English", "module": "PPRO-esl_lp_en", "download_bytes": 910300674, "installed_bytes": 910242185}], "added": [], "reason": "its download failed (GET https://cdn-ffc.oobesaas.adobe.com/en.zip: 404)", "command": "mudhut speech-packs add en --app premiere --version 27 --prefix /lab/A"}, "warning": "Premiere Pro 27.0 is installed, but the Speech to Text pack for English was not added: its download failed (GET https://cdn-ffc.oobesaas.adobe.com/en.zip: 404). Add it later with: mudhut speech-packs add en --app premiere --version 27 --prefix /lab/A"}
+  ]},
+  "update": {"real": false, "args": ["update", "--prefix", "/lab/A", "premiere"], "exit": 0, "events": [
+    {"event": "app_result", "app": "premiere", "ok": true, "from": "26.5.0.10", "to": "26.5.2.5"},
+    {"event": "result", "ok": true, "prefix": "/lab/A", "without_speech_pack": [{"app": "premiere", "version": "26.5.2.5", "year": 2026, "command": "mudhut speech-packs add en --app premiere --version 2026 --prefix /lab/A", "message": "Premiere Pro 2026 has no Speech to Text pack, so it cannot transcribe. Add English (about 0.9 GB) with: mudhut speech-packs add en --app premiere --version 2026 --prefix /lab/A"}], "apps": [{"app": "premiere", "ok": true, "from": "26.5.0.10", "to": "26.5.2.5"}], "provisioned": true, "exit": 0}
+  ]}
+ }
+}

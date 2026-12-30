@@ -3,7 +3,7 @@ import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { deferred, loadComponent, settle } from "./fixtures/component-script.js";
 
-const { fake, mount } = await loadComponent("AppCard.svelte", { cache: "app-card" });
+const { fake, mount, store } = await loadComponent("AppCard.svelte", { cache: "app-card" });
 const P = "/home/u/Neutron Prefixes/Adobe 2026";
 const running = (pid) => ({ step: "Running", detail: { premiere_pid: pid, display: "wayland", neutron_wine: true } });
 const idle = { step: "Idle" };
@@ -79,4 +79,21 @@ test("with no session of its own, a card still takes up the app the list says is
   assert.deepEqual(named("adoptApp"), [["adoptApp", "photoshop", P, 42]]);
   assert.equal(card.c.buttonLabel, "Running");
   card.unmount();
+});
+
+test("\"Speech to Text languages…\" opens for the card's own year, and is not there with an older Mud Hut", async () => {
+  const { upd } = await store("updates.svelte.js");
+  const row = (version, year) => ({ id: "premiere", name: "Premiere Pro", installed: { version, year, dir: `Adobe Premiere Pro ${year}` } });
+  upd.prefixes[P] = { ok: true, apps: [row("26.5.2.5", 2026), row("27.0.0.88", 2027)] };
+  const opened = [];
+  const card = await mount({ app: app({ id: "premiere", name: "Premiere Pro", version: "2027" }), prefix: P,
+                             onspeech: (r, version) => opened.push([r.installed.version, version]) }, ["speechOf", "openSpeech"]);
+  await settle();
+  assert.equal(card.c.speechOf, null, "upd.speech is false until Mud Hut said it can");
+  card.c.openSpeech();
+  upd.speech = true;
+  card.c.openSpeech();
+  assert.deepEqual(opened, [["27.0.0.88", "2027"]]);
+  card.unmount();
+  upd.speech = false; delete upd.prefixes[P];
 });

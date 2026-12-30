@@ -73,6 +73,8 @@ pub fn run() {
             commands::check_adobe_updates,
             commands::update_adobe_apps,
             commands::remove_adobe_app,
+            commands::speech_packs_supported,
+            commands::speech_packs,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Collider");

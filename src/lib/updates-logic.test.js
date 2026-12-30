@@ -311,7 +311,7 @@ test("dialog: a yearly version, with remove-previous and (Premiere Pro, Media En
   assert.ok(m.lines.includes("Premiere Pro 2027 is not yet tested by Neutron. There may be issues we are currently unaware of."));
   assert.deepEqual(m.options.map((o) => [o.key, o.value]), [["removePrevious", false], ["speechPacks", false]]);
   assert.equal(m.options[1].label, SPEECH_LABEL);
-  assert.equal(SPEECH_LABEL, "Speech-to-text languages (about 14.5 GB)", "Mud Hut measured 14.49 GB per app");
+  assert.equal(SPEECH_LABEL, "All 16 languages (14.5 GB)", "Mud Hut measured 14.49 GB per app");
   const me = { ...upToDate(), id: "mediaencoder", name: "Media Encoder",
                new_major: { year: 2027, to: "27.0.0.12", label: "2027", major: 27, verified: true } };
   const mm = dialogModel({ kind: "yearly", row: me }, { prefixName: "Adobe 2026" });
@@ -339,7 +339,7 @@ test("dialog actions: what runs on confirm", () => {
                    { op: "update", apps: ["premiere", "aftereffects"], to: null, allowUnverified: false });
   assert.deepEqual(dialogAction({ kind: "yearly", row }, { removePrevious: true }),
                    { op: "install", app: "premiere", version: "27", label: "Premiere Pro 2027", allowUnverified: true,
-                     removePrevious: "26.3.0.12", speechPacks: false }, "the version the dialog named, never \"every older one\"");
+                     removePrevious: "26.3.0.12", speechPacks: false, noSpeechPack: false }, "the version the dialog named, never \"every older one\"");
   const y2025 = { ...premiere(), installed: { version: "25.6.0.5", year: 2025, managed_by: "hdpim" } };
   assert.equal(dialogAction({ kind: "yearly", row: y2025 }, { removePrevious: true }).removePrevious, "25.6.0.5");
   // Mud Hut's own `major` wins (Photoshop 2027 is major 28, never the year).
@@ -431,7 +431,7 @@ test("the real Mud Hut output (3c6e464) renders: sizes are upper bounds, never c
   assert.ok(dialogModel({ kind: "update", row: lp }, { prefixName: "LrcRelease" }).lines.some((l) => l.includes("registers it")));
   assert.deepEqual(dialogAction({ kind: "yearly", row: lp }, {}),
                    { op: "install", app: "premiere", version: "26", label: "Premiere Pro 2026", allowUnverified: true,
-                     removePrevious: null, speechPacks: false });
+                     removePrevious: null, speechPacks: false, noSpeechPack: false });
   assert.equal(prefixSummary({ pstate: bad }).text, "This is not a prefix (it has no drive_c folder).");
 });
 

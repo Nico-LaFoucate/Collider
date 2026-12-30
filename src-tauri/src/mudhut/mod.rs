@@ -296,9 +296,12 @@ pub struct InstallOpts {
     /// `--dry-run`: only the plan (which build, tested or not, Adobe's newest); nothing is
     /// downloaded or installed.
     pub dry_run: bool,
-    /// `--speech-packs`: also install Premiere Pro's speech-to-text languages (about 13.8 GB).
-    /// Off unless the user asks, as in Creative Cloud (DECISIONS C70).
+    /// `--speech-packs`: also install all 16 Speech to Text languages (about 14.5 GB). Off unless
+    /// the user asks (DECISIONS C70).
     pub speech_packs: bool,
+    /// `--no-speech-pack`: Premiere Pro without the English pack Mud Hut otherwise installs with it.
+    /// Mud Hut refuses it together with `--speech-packs`, which then wins.
+    pub no_speech_pack: bool,
     /// The one older version to remove once the new one is installed ("26.3.0.12"), with
     /// `mudhut remove APP --version V`. Not `--remove-previous`: that removes EVERY older yearly
     /// version, and the dialog names one.
@@ -333,6 +336,8 @@ fn install_stream_with(
     }
     if opts.speech_packs {
         args.push("--speech-packs".into());
+    } else if opts.no_speech_pack {
+        args.push("--no-speech-pack".into());
     }
     if opts.dry_run {
         args.push("--dry-run".into());
@@ -533,6 +538,88 @@ fn remove_stream_with(
         "mudhut remove exited with {} and reported no result. Removing an app needs Mud Hut 0.3.14 or newer.",
         exit_label(s.exit)
     ))
+}
+
+/// Whether the installed Mud Hut has `speech-packs`. An older one (clap: "unrecognized subcommand",
+/// exit 2) and no Mud Hut at all are `false`, a state to render and not an error, as in
+/// `check_updates`. `--help` is answered by the argument parser: no prefix is read, nothing is fetched.
+pub fn speech_packs_supported() -> bool {
+    speech_packs_supported_with(&mudhut_bin())
+}
+
+fn speech_packs_supported_with(bin: &str) -> bool {
+    clean_command(bin).args(["--json", "speech-packs", "--help"]).output().is_ok_and(|o| o.status.success())
+}
+
+/// `mudhut speech-packs list|add|remove [LANG]... --prefix P --app A [--version V]`: the argv after `--json`.
+fn speech_args(action: &str, langs: &[String], prefix: &str, app: &str, version: Option<&str>) -> Vec<String> {
+    let mut args: Vec<String> = vec!["speech-packs".into(), action.into()];
+    args.extend(langs.iter().cloned());
+    args.extend(["--prefix".into(), prefix.into(), "--app".into(), app.into()]);
+    if let Some(v) = version.map(str::trim).filter(|v| !v.is_empty()) {
+        args.push("--version".into());
+        args.push(v.into());
+    }
+    args
+}
+
+/// The Speech to Text language packs of an installed Premiere Pro or Media Encoder: list them, or add
+/// or remove single languages, STREAMING `progress`/`note` events to `on_event`. Mud Hut does the work
+/// and makes every decision (which packs there are, what it refuses, waiting until the apps are
+/// closed); Collider passes the languages the user clicked.
+///
+/// Every outcome comes back as DATA, like remove_stream. Only a run that produced neither a result nor
+/// an error is an Err; a Mud Hut without the command is one, which the page avoids by asking
+/// `speech_packs_supported` first.
+///
+/// Adding and removing run in their own session: closing Collider must not cut Adobe's installer off.
+pub fn speech_packs_stream(
+    action: &str,
+    langs: &[String],
+    prefix: &str,
+    app: &str,
+    version: Option<&str>,
+    mut on_event: impl FnMut(Value),
+) -> anyhow::Result<Value> {
+    speech_packs_stream_with(&mudhut_bin(), action, langs, prefix, app, version, &mut on_event)
+}
+
+fn speech_packs_stream_with(
+    bin: &str,
+    action: &str,
+    langs: &[String],
+    prefix: &str,
+    app: &str,
+    version: Option<&str>,
+    on_event: &mut dyn FnMut(Value),
+) -> anyhow::Result<Value> {
+    let changes = match action {
+        "list" => false,
+        "add" | "remove" => true,
+        _ => return Err(anyhow!("unknown speech-packs action: {action}")),
+    };
+    if app.trim().is_empty() || prefix.trim().is_empty() || langs.is_empty() == changes {
+        return Err(anyhow!("speech-packs {action}: no app, prefix or language"));
+    }
+    if langs.iter().any(|l| l.trim().is_empty() || l.starts_with('-')) {
+        return Err(anyhow!("not a language: {}", langs.join(" ")));
+    }
+    let s = stream_with(bin, &speech_args(action, langs, prefix, app, version), changes, on_event)?;
+    let exit = s.exit.map(Value::from).unwrap_or(Value::Null);
+    if let Some(mut r) = s.result {
+        if s.exit != Some(0) {
+            r["exit"] = exit;
+        }
+        return Ok(r);
+    }
+    if let Some(mut e) = s.error {
+        e["ok"] = Value::Bool(false);
+        if e.get("exit").is_none() {
+            e["exit"] = exit;
+        }
+        return Ok(e);
+    }
+    Err(anyhow!("mudhut speech-packs exited with {} and reported no result", exit_label(s.exit)))
 }
 
 #[cfg(test)]
@@ -981,10 +1068,14 @@ pub(crate) mod tests {
     #[test]
     fn install_argv_with_yearly_and_speech_options() {
         let f = fake_output("{\"event\":\"result\",\"ok\":true}\n", "", 0);
-        let o = InstallOpts { version: Some("27".into()), allow_unverified: true, speech_packs: true, remove_previous: None, dry_run: false };
+        let o = InstallOpts { version: Some("27".into()), allow_unverified: true, speech_packs: true, no_speech_pack: true, remove_previous: None, dry_run: false };
         install_stream_with(&f.bin, "premiere", "download", "/p", None, &o, &mut |_| {}).unwrap();
         assert_eq!(argv(&f), ["--json", "install", "premiere", "--method", "download", "--prefix", "/p",
-                              "--version", "27", "--allow-unverified", "--speech-packs"]);
+                              "--version", "27", "--allow-unverified", "--speech-packs"],
+                   "all languages win: Mud Hut refuses the two flags together");
+        let o = InstallOpts { no_speech_pack: true, ..Default::default() };
+        install_stream_with(&f.bin, "premiere", "download", "/p", None, &o, &mut |_| {}).unwrap();
+        assert_eq!(argv(&f)[7..], ["--no-speech-pack"]);
         install_stream_with(&f.bin, "premiere", "download", "/p", None, &InstallOpts::default(), &mut |_| {}).unwrap();
         assert_eq!(argv(&f), ["--json", "install", "premiere", "--method", "download", "--prefix", "/p"],
                    "speech packs are off unless asked for");
@@ -1082,7 +1173,7 @@ pub(crate) mod tests {
         let prefix = std::env::temp_dir().join("collider-real-mudhut-dry-run-prefix");
         let prefix = prefix.to_string_lossy();
         // Audition 25 is not verified (DRAFT list): with the user's confirmation it resolves.
-        let o = InstallOpts { version: Some("25".into()), allow_unverified: true, speech_packs: false, remove_previous: None, dry_run: false };
+        let o = InstallOpts { version: Some("25".into()), allow_unverified: true, speech_packs: false, no_speech_pack: false, remove_previous: None, dry_run: false };
         let mut seen = Vec::new();
         let r = install_stream_with(&bin, "audition", "download", &prefix, None, &o, &mut |v| seen.push(v))
             .expect("the real Mud Hut must accept Collider's argv");
@@ -1218,6 +1309,115 @@ pub(crate) mod tests {
         assert_eq!(r["ok"], false);
         assert_eq!(r["code"], "bad-prefix");
         assert!(!prefix.exists());
+    }
+
+    fn run_speech(f: &Fake, action: &str, langs: &[&str], version: Option<&str>) -> (anyhow::Result<Value>, Vec<Value>) {
+        let langs: Vec<String> = langs.iter().map(|l| l.to_string()).collect();
+        let mut seen = Vec::new();
+        let r = speech_packs_stream_with(&f.bin, action, &langs, "/home/u/Neutron Prefixes/A", "premiere", version, &mut |v| seen.push(v));
+        (r, seen)
+    }
+
+    #[test]
+    fn speech_packs_argv_is_exact() {
+        let f = fake_output("{\"event\":\"result\",\"ok\":true}\n", "", 0);
+        run_speech(&f, "list", &[], None).0.unwrap();
+        assert_eq!(argv(&f), ["--json", "speech-packs", "list", "--prefix", "/home/u/Neutron Prefixes/A", "--app", "premiere"]);
+        run_speech(&f, "add", &["en", "pt"], Some("27.0.0.88")).0.unwrap();
+        assert_eq!(argv(&f), ["--json", "speech-packs", "add", "en", "pt", "--prefix", "/home/u/Neutron Prefixes/A",
+                              "--app", "premiere", "--version", "27.0.0.88"]);
+        run_speech(&f, "remove", &["pt"], Some("")).0.unwrap();
+        assert_eq!(argv(&f), ["--json", "speech-packs", "remove", "pt", "--prefix", "/home/u/Neutron Prefixes/A", "--app", "premiere"]);
+    }
+
+    #[test]
+    fn speech_packs_runs_nothing_for_a_call_without_sense() {
+        let f = fake_output("{\"event\":\"result\",\"ok\":true}\n", "", 0);
+        for (action, langs) in [("add", &[][..]), ("remove", &[][..]), ("list", &["en"][..]), ("install", &["en"][..]), ("add", &["--all"][..])] {
+            assert!(run_speech(&f, action, langs, None).0.is_err(), "{action} {langs:?}");
+        }
+        assert!(argv(&f).is_empty(), "mudhut must not have run");
+    }
+
+    /// Adding waits for the apps to close (`waiting`); every refusal and failure is data with its code.
+    #[test]
+    fn speech_packs_progress_and_errors_are_data() {
+        let f = fake_output(concat!(
+            r#"{"event":"progress","stage":"waiting","pct":100,"msg":"Speech to Text (English) is downloaded. Close Premiere Pro to finish."}"#, "\n",
+            r#"{"event":"result","ok":true,"app":"premiere","added":[{"lang":"en","name":"English"}],"already_installed":[],"provisioned":true}"#, "\n"), "", 0);
+        let (r, seen) = run_speech(&f, "add", &["en"], None);
+        assert_eq!(r.unwrap()["added"][0]["lang"], "en");
+        assert_eq!(seen[0]["stage"], "waiting");
+        for (code, exit) in [("ambiguous", 1), ("not-installed", 1), ("not-recorded", 1), ("unknown-language", 1), ("network", 5),
+                             ("download-failed", 5), ("app-running", 3)] {
+            let f = fake_output(&format!("{{\"event\":\"error\",\"code\":\"{code}\",\"prefix_changed\":false,\"message\":\"m\"}}\n"), "", exit);
+            let r = run_speech(&f, "add", &["en"], None).0.unwrap();
+            assert_eq!((r["ok"].clone(), r["code"].clone(), r["exit"].clone()), (false.into(), code.into(), exit.into()));
+        }
+    }
+
+    /// Every run in the fixture the page's tests use too (some captured from the real Mud Hut 1093f76,
+    /// see its `about`): each event is streamed, and the last one is the answer, a refusal as data.
+    #[test]
+    fn speech_packs_play_back_what_mudhut_prints() {
+        let all: Value = serde_json::from_str(include_str!("../../../src/lib/fixtures/mudhut-speech-packs.json")).unwrap();
+        let mut played = 0;
+        for (name, run) in all["runs"].as_object().unwrap() {
+            let events = run["events"].as_array().unwrap();
+            let lines: String = events.iter().map(|e| format!("{e}\n")).collect();
+            let f = fake_output(&lines, "", run["exit"].as_i64().unwrap() as i32);
+            let args: Vec<&str> = run["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect();
+            if args[0] != "speech-packs" || name == "add-waiting" {
+                continue;   // an install or update; a run that is still waiting
+            }
+            let langs = if args[1] == "list" { &[][..] } else { &args[2..3] };
+            let (r, seen) = run_speech(&f, args[1], langs, None);
+            let r = r.unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(seen.len(), events.len(), "{name}");
+            let last = events.last().unwrap();
+            assert_eq!(r["ok"], last["event"] != "error", "{name}");
+            assert_eq!(r["code"], last["code"], "{name}");
+            assert_eq!(r["apps"], last["apps"], "{name}");
+            played += 1;
+        }
+        assert!(played >= 14, "{played}");
+    }
+
+    /// The missing language pack is a `warning` on a good install (exit 0): the page needs it whole.
+    #[test]
+    fn install_keeps_the_speech_pack_warning() {
+        let all: Value = serde_json::from_str(include_str!("../../../src/lib/fixtures/mudhut-speech-packs.json")).unwrap();
+        let events = all["runs"]["install-warning"]["events"].as_array().unwrap();
+        let f = fake_output(&events.iter().map(|e| format!("{e}\n")).collect::<String>(), "", 0);
+        let r = install_stream_with(&f.bin, "premiere", "download", "/p", None, &InstallOpts::default(), &mut |_| {}).unwrap();
+        assert_eq!(&r, events.last().unwrap());
+        assert_eq!(r["speech_packs"]["not_added"][0]["lang"], "en");
+    }
+
+    #[test]
+    fn speech_packs_support_is_asked_without_a_prefix() {
+        let f = fake_output("Speech to Text language packs\n", "", 0);
+        assert!(speech_packs_supported_with(&f.bin));
+        assert_eq!(argv(&f), ["--json", "speech-packs", "--help"]);
+        let old = fake_output("", "error: unrecognized subcommand 'speech-packs'\n", 2);
+        assert!(!speech_packs_supported_with(&old.bin));
+        assert!(run_speech(&old, "list", &[], None).0.is_err());
+        assert!(!speech_packs_supported_with("/nonexistent/mudhut"));
+    }
+
+    /// Against the REAL Mud Hut (nothing changes: the folder is not a prefix). Run in the lab only:
+    ///   COLLIDER_REAL_MUDHUT=<path to mudhut with speech-packs> cargo test -- --ignored real_mudhut_speech
+    #[test]
+    #[ignore]
+    fn real_mudhut_speech_packs() {
+        let bin = std::env::var("COLLIDER_REAL_MUDHUT").expect("COLLIDER_REAL_MUDHUT");
+        assert!(speech_packs_supported_with(&bin));
+        for (action, langs) in [("list", vec![]), ("add", vec!["en".to_string()]), ("remove", vec!["en".to_string()])] {
+            let r = speech_packs_stream_with(&bin, action, &langs, "/nonexistent/p", "premiere", Some("2027"), &mut |_| {})
+                .expect("the real Mud Hut must accept Collider's speech-packs argv");
+            println!("{action}: {r}");
+            assert_eq!((r["ok"].clone(), r["code"].clone()), (false.into(), "bad-prefix".into()));
+        }
     }
 
     #[test]

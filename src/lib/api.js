@@ -316,14 +316,15 @@ export async function mudhutApps(source = null) {
  *  Hut exited non-zero after it; `ok:false` is then a failure in Mud Hut's words), or rejects with
  *  the error message. `version` picks a yearly version (`--version MAJOR`), `allowUnverified`
  *  is the user's informed choice of Adobe's newest build, tested by Neutron or not, `speechPacks`
- *  adds Premiere Pro's speech-to-text languages, `removePrevious` is the one older version to
+ *  adds all 16 Speech to Text languages, `noSpeechPack` leaves out the English one that Premiere Pro comes with
+ *  (never both), `removePrevious` is the one older version to
  *  remove once this one is installed (the result's `removed_previous` says what happened to it). `dryRun` only asks for the
  *  plan: the build, `verified`, and Adobe's `newest` when that is another build. */
 export async function installApp({ app, method, prefix, source = null, version = null, allowUnverified = false,
-                                   speechPacks = false, removePrevious = null, dryRun = false, onEvent }) {
+                                   speechPacks = false, noSpeechPack = false, removePrevious = null, dryRun = false, onEvent }) {
   const channel = new Channel();
   channel.onmessage = (ev) => onEvent?.(ev);
-  return await invoke("install_app", { app, method, prefix, source, version, allowUnverified, speechPacks,
+  return await invoke("install_app", { app, method, prefix, source, version, allowUnverified, speechPacks, noSpeechPack,
                                        removePrevious, dryRun, onEvent: channel });
 }
 
@@ -359,6 +360,23 @@ export async function removeAdobeApp({ app, prefix, version = null, dryRun = fal
   const channel = new Channel();
   channel.onmessage = (ev) => onEvent?.(ev);
   return await invoke("remove_adobe_app", { app, prefix, version, dryRun, onEvent: channel });
+}
+
+/** Whether the installed Mud Hut has `speech-packs` (the language packs of an installed Premiere Pro or Media Encoder). */
+export async function speechPacksSupported() {
+  return await invoke("speech_packs_supported");
+}
+
+/** `mudhut speech-packs` for one app in `prefix`. `action`: "list" (reads; `langs` empty), "add" or "remove". `version`: the
+ *  year or build, when more than one is installed. Streams progress events to `onEvent`; `waiting` names the apps to close.
+ *  Resolves with Mud Hut's terminal object as data: list ({ok, apps:[{app, name, version, year, packs:[{lang, name,
+ *  state:"installed"|"available"|"unrecorded", download_bytes, installed_bytes}], packs_complete}], copied_without_record}),
+ *  add ({ok, added, already_installed, provisioned}), remove ({ok, removed, provisioned}), or the error ({ok:false, code, exit,
+ *  message, prefix_changed}). Rejects only when Mud Hut could not run or said nothing. */
+export async function speechPacks({ action, langs = [], prefix, app, version = null, onEvent }) {
+  const channel = new Channel();
+  channel.onmessage = (ev) => onEvent?.(ev);
+  return await invoke("speech_packs", { action, langs, prefix, app, version, onEvent: channel });
 }
 
 /** Open a link (https: or mailto:) in the desktop's browser or mail app. Goes through Rust so the

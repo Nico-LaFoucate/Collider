@@ -21,13 +21,16 @@ writeFileSync(join(cache, "api.js"), `
   export async function checkAdobeUpdates(prefixes, opts) { fake.calls.push(["check", prefixes, opts]); return fake.check(prefixes, opts); }
   export async function updateAdobeApps(args) { fake.calls.push(["update", args]); return fake.update(args); }
   export async function installApp(args) { fake.calls.push(["install", args]); return fake.install(args); }
+  export async function speechPacksSupported() { fake.calls.push(["speechSupported"]); return fake.speechSupported(); }
+  export async function speechPacks(args) { fake.calls.push(["speech", args]); return fake.speech(args); }
 `);
 // updates-logic.js imports the i18n helper relatively; copy it so the cached copy resolves.
 cpSync(join(here, "i18n"), join(cache, "i18n"), { recursive: true });
-writeFileSync(join(cache, "updates-logic.js"), readFileSync(join(here, "updates-logic.js"), "utf8"));
+for (const f of ["updates-logic.js", "speech-packs.js"]) writeFileSync(join(cache, f), readFileSync(join(here, f), "utf8"));
 const src = readFileSync(join(here, "updates.svelte.js"), "utf8");
 const js = compileModule(src, { filename: "updates.svelte.js", generate: "client" }).js.code
-  .replaceAll('"$lib/api.js"', '"./api.js"').replaceAll('"$lib/updates-logic.js"', '"./updates-logic.js"');
+  .replaceAll('"$lib/api.js"', '"./api.js"').replaceAll('"$lib/updates-logic.js"', '"./updates-logic.js"')
+  .replaceAll('"$lib/speech-packs.js"', '"./speech-packs.js"').replaceAll('"$lib/i18n"', '"./i18n/index.js"');
 writeFileSync(join(cache, "updates.compiled.js"), js);
 
 const store = await import(pathToFileURL(join(cache, "updates.compiled.js")).href);
@@ -49,7 +52,7 @@ const pobj = (prefix, apps, extra = {}) => ({ prefix, ok: true, apps_running: []
 beforeEach(() => {
   fake.calls.length = 0;
   upd.supported = true; upd.unsupported = null; upd.failed = null; upd.lastNetwork = null; upd.lastReachedAt = null;
-  upd.prefixes = {}; upd.jobs = {}; upd.outcomes = {};
+  upd.prefixes = {}; upd.jobs = {}; upd.outcomes = {}; upd.speech = false; upd.speechNotes = {};
   store.setUpdateHooks({ prefixChanged: () => {} });
 });
 
@@ -308,4 +311,113 @@ test("an update left running by an earlier Collider: followed until it finishes,
   assert.deepEqual(store.followedPrefixes(), []);
   assert.deepEqual(changed, [P]);
   store.stopUpdateChecks();
+});
+
+// --- Speech to Text language packs (Mud Hut's --json from fixtures/mudhut-speech-packs.json) ---------------
+
+const SPEECH = JSON.parse(readFileSync(join(here, "fixtures/mudhut-speech-packs.json"), "utf8")).runs;
+/** Play a run: its events to `onEvent`, then its terminal object as the backend resolves it. */
+const play = (name, onEvent, each = () => {}) => {
+  for (const ev of SPEECH[name].events) { onEvent?.(ev); each(ev); }
+  const last = SPEECH[name].events.at(-1);
+  return last.event === "error" ? { ...last, ok: false } : last;
+};
+const pr26 = row("premiere", "Premiere Pro", { installed: { version: "26.5.2.5", year: 2026 }, update: null });
+const pr27 = row("premiere", "Premiere Pro", { installed: { version: "27.0.0.88", year: 2027 }, update: null });
+const addPt = { prefix: P, action: "add", app: "premiere", name: "Premiere Pro", version: "26.5.2.5", langs: ["pt"], names: ["Portuguese"] };
+
+test("speech: an older Mud Hut, or none, hides everything about language packs", async () => {
+  fake.speechSupported = () => true;
+  await store.checkSpeechSupport();
+  assert.equal(upd.speech, true);
+  for (const no of [() => false, () => { throw new Error("no command"); }]) {
+    fake.speechSupported = no;
+    await store.checkSpeechSupport();
+    assert.equal(upd.speech, false);
+  }
+});
+
+test("speech: adding a language is a job that waits for the apps, then a note on that year's app", async () => {
+  const changed = [];
+  store.setUpdateHooks({ prefixChanged: (p) => changed.push(p) });
+  fake.check = () => result([pobj(P, [pr26, pr27])]);
+  const seen = [];
+  fake.speech = async ({ onEvent }) => {
+    play("add-waiting", onEvent, () => seen.push([upd.jobs[P].stage, upd.jobs[P].locked]));
+    assert.equal(upd.jobs[P].msg, "Speech to Text (Portuguese) is downloaded. Close Premiere Pro to finish.");
+    assert.equal((await store.runSpeechPacks(addPt)).state, "refused", "one job per prefix");
+    return play("add", onEvent);
+  };
+  const o = await store.runSpeechPacks(addPt);
+  assert.deepEqual(seen.at(-1), ["waiting", false], "Launch is not locked while it downloads and waits");
+  assert.equal(o.state, "added");
+  const { onEvent, ...args } = fake.calls.find((c) => c[0] === "speech")[1];
+  assert.deepEqual(args, { action: "add", langs: ["pt"], prefix: P, app: "premiere", version: "26.5.2.5" });
+  assert.equal(fake.calls.filter((c) => c[0] === "speech").length, 1);
+  assert.equal(upd.jobs[P], undefined);
+  assert.equal(store.speechNoteFor(P, "premiere", pr26).state, "added");
+  assert.equal(store.speechNoteFor(P, "premiere", pr27), undefined, "2027 did not get it");
+  assert.deepEqual(changed, [P]);
+});
+
+test("speech: a refusal, a failure and a crash end as a note with the reason; only an add can be tried again", async () => {
+  fake.check = () => result([pobj(P, [pr26])]);
+  for (const [name, action, text] of [["network", "add", /^Couldn't reach Adobe/], ["install-failed", "add", /^Adobe's installer did not add/],
+                                      ["app-running", "remove", /^Close Premiere Pro first/]]) {
+    fake.speech = async ({ onEvent }) => play(name, onEvent);
+    const o = await store.runSpeechPacks({ ...addPt, action });
+    assert.match(o.message, text);
+    const n = store.speechNoteFor(P, "premiere", pr26);
+    assert.deepEqual([n.state, n.action, n.message], ["failed", action, o.message]);
+  }
+  fake.speech = async () => { throw new Error("gone"); };
+  assert.equal((await store.runSpeechPacks(addPt)).state, "failed");
+  assert.equal(store.anyJob(), false);
+});
+
+test("speech: an install without its pack leaves the note with Add on the new year, and adding clears it", async () => {
+  fake.check = () => result([pobj(P, [pr26, pr27])]);
+  fake.install = async ({ onEvent }) => play("install-warning", onEvent);
+  await store.runYearlyInstall({ prefix: P, app: "premiere", name: "Premiere Pro", version: "27", label: "Premiere Pro 2027", noSpeechPack: false });
+  assert.deepEqual(store.outcomeFor(P, "premiere", pr27), { state: "installed", label: "Premiere Pro 2027", message: null, warn: false });
+  const n = store.speechNoteFor(P, "premiere", pr27);
+  assert.deepEqual([n.state, n.langs, n.version], ["missing", ["en"], "27.0.0.88"]);
+  assert.equal(store.speechNoteFor(P, "premiere", pr26), undefined);
+  assert.equal(fake.calls.filter((c) => c[0] === "speech").length, 0, "nothing is added by itself");
+  fake.speech = async ({ onEvent }) => play("add", onEvent);
+  await store.runSpeechPacks({ ...addPt, version: n.version, langs: n.langs, names: n.names });
+  assert.equal(store.speechNoteFor(P, "premiere", pr27).state, "added");
+});
+
+test("speech: the choices of a yearly install reach Mud Hut", async () => {
+  fake.check = () => result([]);
+  fake.install = async ({ onEvent }) => play("install", onEvent);
+  await store.runYearlyInstall({ prefix: P, app: "premiere", version: "27", label: "x", noSpeechPack: true });
+  const args = fake.calls.find((c) => c[0] === "install")[1];
+  assert.deepEqual([args.noSpeechPack, args.speechPacks], [true, false]);
+  assert.equal(store.speechNoteFor(P, "premiere", pr27), undefined);
+});
+
+test("speech: an update says once that Premiere Pro has no pack, adds nothing, and the next update asks anew", async () => {
+  fake.check = () => result([pobj(P, [pr26])]);
+  await store.check([P]);
+  fake.update = async ({ onEvent }) => play("update", onEvent);
+  await store.runUpdate({ prefix: P, apps: ["premiere"], to: "26.5.2.5" });
+  const n = store.speechNoteFor(P, "premiere", pr26);
+  assert.deepEqual([n.state, n.label], ["none", "Premiere Pro 2026"]);
+  assert.equal(fake.calls.filter((c) => c[0] === "speech").length, 0);
+  assert.equal(store.outcomeFor(P, "premiere", pr26).state, "updated");
+  fake.update = async () => ({ event: "result", ok: true, prefix: P, apps: [], without_speech_pack: [] });
+  await store.runUpdate({ prefix: P, apps: ["premiere"] });
+  assert.equal(store.speechNoteFor(P, "premiere", pr26), undefined);
+});
+
+test("speech: the install's own step has no percentage, so the card's bar does not jump back", async () => {
+  fake.check = () => result([]);
+  const pcts = [];
+  fake.install = async ({ onEvent }) => play("install", onEvent, (ev) => { if (ev.event === "progress") pcts.push(upd.jobs[P]?.pct); });
+  await store.runYearlyInstall({ prefix: P, app: "premiere", version: "27", label: "x" });
+  const installed = pcts.indexOf(100, 1);
+  assert.deepEqual(pcts.slice(-5), [null, null, null, 100, 100]);
+  assert.ok(installed > 0);
 });

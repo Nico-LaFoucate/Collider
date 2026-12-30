@@ -10,6 +10,8 @@
   import { upd, outcomeFor } from "$lib/updates.svelte.js";
   import { cardView, pickRow } from "$lib/updates-logic.js";
   import { removableRow, removeVersion } from "$lib/app-remove.js";
+  import { speechRow } from "$lib/speech-packs.js";
+  import SpeechNote from "$lib/SpeechNote.svelte";
   import { placeMenu } from "$lib/menu-place.js";
 
   // app = { id, name, accent, export, installed }; info = shared prefix info.
@@ -17,8 +19,9 @@
   // onupdate(action, row): the user clicked the update button; the page opens the dialog.
   // onexit(): the app was closed, so what is open in the prefix changed.
   // onremove(row, version): the user chose "Remove…"; the page opens the confirmation (RemoveDialog).
+  // onspeech(row, version): "Speech to Text languages…"; the page opens SpeechDialog.
   // row: the list view, one slim row instead of a tile. Same component, so switching views keeps the launch state.
-  let { app, prefix, info = null, neutronBusy = false, row = false, onupdate = null, onexit = null, onremove = null } = $props();
+  let { app, prefix, info = null, neutronBusy = false, row = false, onupdate = null, onexit = null, onremove = null, onspeech = null } = $props();
 
   // Adobe-style 2-letter badge; fall back to the first two name letters.
   const BADGES = { premiere: "Pr", photoshop: "Ps", lightroom: "Lr", lightroomcc: "Lr",
@@ -172,6 +175,13 @@
     if (removeRow) onremove?.(removeRow, removeVersion(upd.prefixes[prefix]?.apps, removeRow));
   }
 
+  // "Speech to Text languages…": Premiere Pro and Media Encoder, when this Mud Hut can list and add them.
+  const speechOf = $derived(onspeech ? speechRow(app, upd.prefixes[prefix]?.apps, upd.speech) : null);
+  function openSpeech() {
+    menuOpen = false;
+    if (speechOf) onspeech?.(speechOf, removeVersion(upd.prefixes[prefix]?.apps, speechOf));
+  }
+
   // The menu opens from the ▾ button, the Running button, or a right-click anywhere on the card
   // (what a tester tried first). Selectable text keeps the desktop's own menu (Copy). It opens
   // only when its button could: not while launching, updating or streaming a log.
@@ -290,6 +300,7 @@
     </div>
   {/if}
   {#if uv.note}<div class="card-note {uv.noteCls}">{uv.note}</div>{/if}
+  {#if !uv.progress}<SpeechNote {prefix} id={app.id} row={urow} />{/if}
   {#if uv.log}<div class="card-log">{$tr('Log:')} <span class="sel">{uv.log}</span></div>{/if}
 
   <div class="actions">
@@ -305,11 +316,17 @@
           {#if log?.hidden}
             <button class="menu-item" onclick={() => { menuOpen = false; showLog(logs.list, log.id); }}>{$tr("Show log")}</button>
           {/if}
+          {#if speechOf}
+            <button class="menu-item" onclick={openSpeech}>{$tr("Speech to Text languages…")}</button>
+          {/if}
           <button class="menu-item danger" onclick={onForceQuit}>{$tr("Force quit {name}", { name: app.name })}</button>
         </div>
       {:else if !running && menuOpen}
         <div class="menu" bind:this={menuEl} style={menuStyle}>
           <button class="menu-item" onclick={openLogWindow}>{$tr("Launch with log…")}</button>
+          {#if speechOf}
+            <button class="menu-item" onclick={openSpeech}>{$tr("Speech to Text languages…")}</button>
+          {/if}
           {#if removeRow}
             <button class="menu-item danger" onclick={openRemove}>{$tr("Remove…")}</button>
           {/if}
@@ -379,7 +396,7 @@
 
   /* Placed in window coordinates by menu-place.js (left/top set inline); hidden until measured. */
   .menu { position: fixed; left: 0; top: 0; min-width: 170px; width: max-content; max-width: calc(100vw - 16px); box-sizing: border-box; background: #1a1a20; border: 1px solid rgba(255,255,255,0.1); border-radius: 9px; padding: 4px; z-index: 10; box-shadow: 0 8px 24px -8px rgba(0,0,0,0.7); }
-  .menu-item { width: 100%; padding: 8px 10px; border-radius: 6px; border: none; background: transparent; color: #e8e8ec; font-size: 12px; text-align: left; cursor: pointer; }
+  .menu-item { display: block; width: 100%; padding: 8px 10px; border-radius: 6px; border: none; background: transparent; color: #e8e8ec; font-size: 12px; text-align: left; cursor: pointer; }
   .menu-item:hover { background: rgba(255,255,255,0.06); }
   .menu-item.danger { color: #ff9b9b; }
   .menu-item.danger:hover { background: rgba(226,75,74,0.14); }

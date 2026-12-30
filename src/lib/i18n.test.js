@@ -41,8 +41,13 @@ const DYNAMIC_KEYS = [
   "install", "update", "Updating",
   // app-remove.js STAGE_KEYS
   "Removing it with Adobe's uninstaller…", "Updating the menu entries…",
-  "Speech-to-text languages (about 14.5 GB)",
-  "They turn speech into text for captions. Creative Cloud doesn't install them by default either.",
+  "Adding Speech to Text", "removal",
+  "All 16 languages (14.5 GB)",
+  "Speech to Text needs a language pack for each language people speak in your recordings.",
+  "Speech to Text needs a language pack. You can add or remove languages later in the app's menu.",
+  // the language names Mud Hut lists (Adobe's English names)
+  "Cantonese Chinese", "Chinese", "Danish", "Dutch", "English", "French", "German", "Hindi", "Italian", "Japanese", "Korean",
+  "Norwegian", "Portuguese", "Russian", "Spanish", "Swedish",
   "This copy came from Windows, so Mud Hut first registers it with Adobe's installer, then updates it.",
   "Not yet tested by Neutron. There may be issues we are currently unaware of.",
   // +page: strings selected by ternaries passed to $tr()
