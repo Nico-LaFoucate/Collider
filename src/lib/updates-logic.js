@@ -241,42 +241,80 @@ export function outcomeFromInstall(r, { label, name }, t = defaultTranslate) {
 export function installNote(r) {
   const parts = [];
   if (r?.exit && (r.message ?? r.reason)) parts.push(r.message ?? r.reason);
-  if (r?.warning && !r.speech_packs?.not_added?.length) parts.push(r.warning);
+  if (r?.warning && !speechFromInstall(r, { label: "", name: "" })) parts.push(r.warning);
   return parts.length ? parts.join(" ") : null;
 }
 
 // --- Speech to Text language packs: what is said about them outside their own window ---------------
 //
-// A note is { state, app, name, label, version, langs, names, reason?, message? }: "missing" (an install was to bring the pack
-// and did not), "none" (an update found Premiere Pro without any), "added", "removed", "failed". `version` goes to
+// A note is { state, app, name, label, version, langs, names, code?, message? }: "missing" (an install was to bring the pack
+// and did not; `code` is Mud Hut's reason_code), "not-offered" (Adobe has none for that version), "none" (an update found Premiere Pro without any), "added", "removed", "failed". `version` goes to
 // `mudhut speech-packs --version`. Mud Hut never adds a pack by itself, and neither does Collider: the button does.
+
+/** Why a language pack is missing, in words for Mud Hut's `reason_code`. Null for a code Collider does not know and for a Mud
+ *  Hut that sends none: its `reason` is technical English (addresses, error numbers) and goes into "Copy details" only. */
+export function speechReason(code, t = defaultTranslate) {
+  switch (code) {
+    case "network": return t("Adobe couldn't be reached");
+    case "download-failed": return t("it couldn't be downloaded");
+    case "disk-full": return t("there isn't enough disk space");
+    case "install-failed": return t("Adobe's installer couldn't add it");
+    case "offline-package": return t("it isn't in the offline package");
+    case "not-offered": return t("Adobe doesn't offer it for this version");
+    case "not-installed-with-app": return t("it wasn't installed with the app");
+    default: return null;
+  }
+}
+
+/** Text with an address in it is for a bug report, not for the window. */
+export const isTechnical = (s) => /[a-z][a-z0-9+.-]*:\/\//i.test(String(s ?? ""));
+
+/** A `note` event as the progress line: Mud Hut's words, a plain sentence for a retry it describes with the address, and
+ *  otherwise the line stays (`prev`). */
+export function progressNote(prev, msg, t = defaultTranslate) {
+  if (!isTechnical(msg)) return msg;
+  return /trying again/i.test(msg) ? t("The connection to Adobe was interrupted. Trying again…") : prev;
+}
+
+/** What "Copy details" adds from Mud Hut's technical texts, without the user's name in paths. "" when there are none. */
+export function detailsText(details) {
+  if (!details?.length) return "";
+  const clean = (s) => String(s).replace(/\/home\/[^/\s"'()]+/g, "~").replace(/(\/(?:run\/)?media)\/[^/\s"'()]+/g, "$1/<user>");
+  return ["", "== Mud Hut (since Collider was opened) ==", ...details.map((d) => `- ${clean(d)}`)].join("\n");
+}
 
 /** The packs an install left out (`speech_packs.not_added`, exit code 0) -> a "missing" note, else null. */
 export function speechFromInstall(r, { label, name }) {
   const left = r?.speech_packs?.not_added ?? [];
-  if (r?.ok === false || !left.length) return null;
+  if (r?.ok === false) return null;
+  if (!left.length && r?.speech_packs?.reason_code === "not-offered") {
+    return { state: "not-offered", app: r.app ?? null, name, label, version: r.version ?? r.product_version ?? null, langs: ["en"], names: ["English"] };
+  }
+  if (!left.length) return null;
   return { state: "missing", app: r.app ?? null, name, label, version: r.version ?? r.product_version ?? null,
-           langs: left.map((p) => p.lang), names: left.map((p) => p.name ?? p.lang), reason: r.speech_packs.reason ?? null };
+           langs: left.map((p) => p.lang), names: left.map((p) => p.name ?? p.lang), code: r.speech_packs.reason_code ?? null };
 }
 
-/** An entry of an update's `without_speech_pack` -> a "none" note. English is the pack Mud Hut's own hint names. */
+/** An entry of an update's `without_speech_pack` -> a "none" note. Without `lang` (an older Mud Hut) it is about English. */
 export function speechFromUpdate(entry, name) {
   const version = entry.year ?? entry.version ?? null;
   return { state: "none", app: entry.app, name, label: version ? `${name} ${version}` : name,
-           version: version === null ? null : String(version), langs: ["en"], names: ["English"], build: entry.version ?? null };
+           version: version === null ? null : String(version), langs: [entry.lang ?? "en"], names: [entry.name ?? "English"],
+           build: entry.version ?? null, bytes: entry.download_bytes ?? null };
 }
 
 /** A note in words: { text, cls, button: label or null }. */
 export function speechNoteView(n, t = defaultTranslate) {
   if (!n) return null;
   const languages = joinNames(n.names.map((x) => t(x)), t);
-  const reason = String(n.reason ?? "").trim().replace(/[.]$/, "");
+  const reason = speechReason(n.code, t);
   const add = t("Add {language}", { language: languages });
   switch (n.state) {
     case "missing": return { cls: "warn", button: add, text: reason
       ? t("{label} is installed, but its Speech to Text language pack ({languages}) is missing: {reason}.", { label: n.label, languages, reason })
       : t("{label} is installed, but its Speech to Text language pack ({languages}) is missing.", { label: n.label, languages }) };
-    case "none": return { cls: "", button: add, text: t("{label} has no Speech to Text language, so it can't transcribe.", { label: n.label }) };
+    case "not-offered": return { cls: "", button: null, text: t("{label} is installed. Adobe doesn't offer {languages} Speech to Text for this version.", { label: n.label, languages }) };
+    case "none": return { cls: "", button: add, title: n.bytes ? t("Downloads about {n} GB from Adobe", { n: (n.bytes / 1e9).toFixed(1) }) : null, text: t("{label} has no Speech to Text language, so it can't transcribe.", { label: n.label }) };
     case "added": return { cls: "", button: null, text: t("Speech to Text: {languages} added.", { languages }) };
     case "removed": return { cls: "", button: null, text: t("Speech to Text: {languages} removed.", { languages }) };
     default: return { cls: "warn", button: n.action === "add" ? t("Try again") : null, text: `${t("Speech to Text ({languages}):", { languages })} ${n.message ?? t("Mud Hut gave no reason.")}` };

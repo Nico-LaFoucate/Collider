@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { speechRow, packSize, speechError, speechOutcome, speechList } from "./speech-packs.js";
 import { englishOption } from "./install-choice.js";
 import { dialogModel, dialogAction, speechFlags, speechEnglishLabel, outcomeFromInstall, installNote, speechFromInstall,
-         speechFromUpdate, speechNoteView, nextProgress, stageLabel, cardView, waitSentence, activeUpdate, prefixSummary,
+         speechFromUpdate, speechNoteView, speechReason, progressNote, isTechnical, detailsText, nextProgress, stageLabel, cardView, waitSentence, activeUpdate, prefixSummary,
          SPEECH_LABEL, SPEECH_HELP, SPEECH_ENGLISH_HELP } from "./updates-logic.js";
 import { t, setLocale } from "./i18n/index.js";
 
@@ -22,19 +22,19 @@ const row = (id = "premiere", installed = {}) => ({ id, name: id === "premiere" 
 
 test("fresh install: English is offered with the size from Mud Hut's dry run", () => {
   const o = englishOption(answer("plan"), "premiere", true);
-  assert.deepEqual(o, { bytes: 910300674, reason: null });
+  assert.deepEqual(o, { bytes: 910300674, out: false, code: null });
   assert.equal(speechEnglishLabel(o.bytes), "English Speech to Text (about 0.9 GB)");
   assert.equal(speechEnglishLabel(1.24e9), "English Speech to Text (about 1.2 GB)", "the plan's number, not a constant");
   assert.equal(speechEnglishLabel(null), "English Speech to Text (about 0.9 GB)", "no plan");
 });
 
 test("fresh install: English says why it would be left out, and is hidden where there is nothing to choose", () => {
-  assert.equal(englishOption(answer("plan-full-disk"), "premiere", true).reason, "there is not enough free disk space for it");
+  assert.deepEqual(englishOption(answer("plan-full-disk"), "premiere", true), { bytes: 910300674, out: true, code: "disk-full" });
   assert.equal(englishOption(answer("plan"), "mediaencoder", true), null, "Media Encoder comes without one");
   const { speech_packs, ...old } = answer("plan");
   assert.equal(englishOption(old, "premiere", false), null, "an older Mud Hut's plan has no speech_packs");
   assert.equal(englishOption(old, "premiere", true), null, "Adobe has no English pack for this version, or it is there already");
-  assert.deepEqual(englishOption(null, "premiere", true), { bytes: null, reason: null }, "the plan failed: Mud Hut can do it, size unknown");
+  assert.deepEqual(englishOption(null, "premiere", true), { bytes: null, out: false, code: null }, "the plan failed: Mud Hut can do it, size unknown");
   assert.equal(englishOption(null, "premiere", false), null);
 });
 
@@ -70,11 +70,60 @@ test("an install without its pack: installed, the pack is missing, and a button 
   assert.deepEqual([o.state, o.message, o.warn], ["installed", null, false], "the pill and note of a good install");
   assert.deepEqual([o.speech.langs, o.speech.version, o.speech.app], [["en"], "27.0.0.88", "premiere"]);
   const v = speechNoteView(o.speech);
-  assert.equal(v.text, "Premiere Pro 2027 is installed, but its Speech to Text language pack (English) is missing: its download failed (GET https://cdn-ffc.oobesaas.adobe.com/en.zip: 404).");
+  assert.equal(v.text, "Premiere Pro 2027 is installed, but its Speech to Text language pack (English) is missing: it couldn't be downloaded.");
   assert.deepEqual([v.button, v.cls], ["Add English", "warn"]);
   assert.ok(!v.text.includes("mudhut"), "no command to type: the button does it");
-  assert.equal(speechNoteView({ ...o.speech, reason: null }).text, "Premiere Pro 2027 is installed, but its Speech to Text language pack (English) is missing.");
+  const old = answer("install-warning"); delete old.speech_packs.reason_code;
+  assert.equal(speechNoteView(speechFromInstall(old, { label: "Premiere Pro 2027", name: "Premiere Pro" })).text, "Premiere Pro 2027 is installed, but its Speech to Text language pack (English) is missing.");
   assert.equal(outcomeFromInstall(answer("install"), { label: "x", name: "x" }).speech, undefined, "nothing to say when it went in");
+});
+
+test("every reason_code is a plain sentence in both languages, and an unknown one a general sentence", () => {
+  const codes = ["network", "download-failed", "disk-full", "install-failed", "offline-package", "not-offered", "not-installed-with-app"];
+  const en = codes.map((c) => speechReason(c));
+  assert.equal(new Set(en).size, codes.length);
+  const base = { state: "missing", label: "Premiere Pro 2027", names: ["English"] };
+  const general = "Premiere Pro 2027 is installed, but its Speech to Text language pack (English) is missing.";
+  for (const c of [undefined, null, "sunspots"]) assert.equal(speechNoteView({ ...base, code: c }).text, general);
+  assert.equal(speechNoteView({ ...base, code: "disk-full" }).text, general.replace("missing.", "missing: there isn't enough disk space."));
+  setLocale("zh-CN");
+  try {
+    codes.forEach((c, i) => assert.notEqual(speechReason(c, t), en[i], c));
+    assert.equal(speechNoteView({ ...base, code: "download-failed" }, t).text, "Premiere Pro 2027 已安装，但缺少语音转文本语言包（英语）：无法下载。");
+  } finally { setLocale("en"); }
+});
+
+test("a version Adobe has no English pack for: said once, without a button that could not work", () => {
+  const r = answer("install-not-offered");
+  const o = outcomeFromInstall(r, { label: "Premiere Pro 2027", name: "Premiere Pro" });
+  assert.deepEqual([o.message, o.warn], [null, false]);
+  assert.deepEqual(speechNoteView(o.speech), { cls: "", button: null,
+    text: "Premiere Pro 2027 is installed. Adobe doesn't offer English Speech to Text for this version." });
+});
+
+test("no address ever reaches the window: notes, errors, thrown errors", () => {
+  const url = "x (GET https://cdn-ffc.oobesaas.adobe.com/en.zip: 404)";
+  assert.equal(progressNote("a", "just a note"), "just a note");
+  assert.equal(progressNote("a", `${url}; trying again in 4 s (2/8)`), "The connection to Adobe was interrupted. Trying again…");
+  assert.equal(progressNote("a", `the Speech to Text download failed; going on without it ${url}`), "a");
+  const general = "Mud Hut couldn't finish this. Try again. “Copy details” has the technical reason.";
+  assert.equal(speechError({ code: "new-code", message: url }, PR), general);
+  assert.equal(speechError(null, PR, t, new Error(url)), general);
+  assert.equal(speechError({ code: "bad-prefix", message: "/p is not a prefix." }, PR), "/p is not a prefix.", "a sentence of Mud Hut's stays");
+  for (const run of Object.keys(runs)) {
+    const a = answer(run);
+    if (a.ok === false) assert.ok(!isTechnical(speechOutcome(a, { ...PR, names: ["Portuguese"] }).message), run);
+    const n = speechFromInstall(a, { label: "L", name: "N" });
+    if (n) assert.ok(!isTechnical(speechNoteView(n).text), run);
+    if (a.ok) assert.ok(!isTechnical(installNote(a)), run);
+  }
+});
+
+test("\"Copy details\" has the technical text, without the user's name", () => {
+  assert.equal(detailsText([]), "");
+  const s = detailsText(["left out: GET https://x: 404", "writing /home/jane/.cache/mudhut/x and /run/media/jane/disk/y"]);
+  assert.ok(s.includes("- left out: GET https://x: 404") && s.includes("~/.cache/mudhut/x") && s.includes("/run/media/<user>/disk/y"));
+  assert.ok(!s.includes("jane"));
 });
 
 test("a warning about something else, and a failed provision's message, are shown as Mud Hut wrote them", () => {
@@ -134,6 +183,7 @@ test("every error code reads as a plain sentence, without command-line flags", (
     "network": "Couldn't reach Adobe. Check your internet connection and try again. Nothing was changed.",
     "download-failed": "The download from Adobe stopped. Try again: it continues where it stopped. Nothing was changed.",
     "already-installed": "Portuguese is already installed.",
+    "install-failed": "Adobe's installer couldn't add Portuguese. Try again. Nothing was changed.",
     "app-running": "Close Premiere Pro first, then try again. Nothing was changed.",
   };
   for (const [code, text] of Object.entries(want)) {
@@ -145,9 +195,11 @@ test("every error code reads as a plain sentence, without command-line flags", (
   }
   const failed = speechOutcome({ ...answer("install-failed"), prefix_changed: true }, ctx);
   assert.equal(failed.state, "failed");
-  assert.match(failed.message, /^Adobe's installer did not add Portuguese/, "anything else: Mud Hut's own words");
+  assert.equal(failed.message, "Adobe's installer couldn't add Portuguese. Try again.");
+  assert.equal(speechError({ code: "install-failed" }, { ...ctx, action: "remove" }), "Adobe's uninstaller couldn't remove Portuguese. Try again.");
+  assert.match(speechError({ code: "disk-space", message: "needs 3 GB" }, ctx), /^There isn't enough disk space/);
   assert.equal(speechOutcome(null, ctx, t, "boom").message, "boom");
-  assert.equal(speechError({ code: "x" }, ctx), "Mud Hut gave no reason.");
+  assert.equal(speechError({ code: "x" }, ctx), "Mud Hut couldn't finish this. Try again. “Copy details” has the technical reason.");
 });
 
 test("added, already there, removed, and a prefix that was not set up again", () => {
@@ -177,7 +229,7 @@ test("adding and removing are jobs on the card, in the wait sentence and in the 
 test("after an update: one quiet line for a Premiere Pro without any pack", () => {
   const n = speechFromUpdate(answer("update").without_speech_pack[0], "Premiere Pro");
   assert.deepEqual([n.langs, n.version, n.build], [["en"], "2026", "26.5.2.5"]);
-  assert.deepEqual(speechNoteView(n), { cls: "", button: "Add English", text: "Premiere Pro 2026 has no Speech to Text language, so it can't transcribe." });
+  assert.deepEqual(speechNoteView(n), { cls: "", button: "Add English", title: "Downloads about 0.9 GB from Adobe", text: "Premiere Pro 2026 has no Speech to Text language, so it can't transcribe." });
 });
 
 // --- 5. the texts ------------------------------------------------------------------------------------------

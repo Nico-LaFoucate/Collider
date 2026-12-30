@@ -5,6 +5,8 @@
   // personal details; this dialog only shows and copies it.
   import { onMount, tick } from "svelte";
   import { openLink as open, report } from "$lib/api.js";
+  import { upd } from "$lib/updates.svelte.js";
+  import { detailsText } from "$lib/updates-logic.js";
 
   const BUG_FORM = "https://github.com/Nico-LaFoucate/Neutron/issues/new/choose";
 
@@ -34,7 +36,7 @@
 
   onMount(async () => {
     try {
-      text = await report(prefix);
+      text = (await report(prefix)) + detailsText(upd.details);
     } catch (e) {
       error = String(e);
     } finally {

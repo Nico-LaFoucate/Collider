@@ -1,5 +1,5 @@
 import { t as defaultTranslate } from "./i18n/index.js";
-import { SPEECH_APPS, joinNames, pickRow } from "./updates-logic.js";
+import { SPEECH_APPS, isTechnical, joinNames, pickRow } from "./updates-logic.js";
 // lib/speech-packs.js
 //
 // "Speech to Text languages…" in Premiere Pro's and Media Encoder's menu: pure helpers, no Svelte runes and no Tauri, so
@@ -27,9 +27,11 @@ function languageName(p) {
   try { return new Intl.DisplayNames(["en"], { type: "language" }).of(p.lang) ?? p.lang; } catch (_) { return p.lang; }
 }
 
-/** Mud Hut's terminal `error` object (or a thrown error) as one or two sentences. ctx = { name, names (languages) }. */
-export function speechError(r, { name, names = [] }, t = defaultTranslate, err = null) {
-  if (err != null || !r) return err != null ? String(err) : t("Mud Hut gave no reason.");
+/** Mud Hut's terminal `error` object (or a thrown error) as one or two sentences. ctx = { name, names (languages), action }. */
+export function speechError(r, { name, names = [], action = "add" }, t = defaultTranslate, err = null) {
+  // Mud Hut's own words where they are a sentence for people; technical text is in "Copy details".
+  const said = (s) => (s && !isTechnical(s) ? String(s) : t("Mud Hut couldn't finish this. Try again. “Copy details” has the technical reason."));
+  if (err != null || !r) return said(err);
   const languages = joinNames(names.map((x) => t(x)), t);
   const nothing = r.prefix_changed === false ? ` ${t("Nothing was changed.")}` : "";
   switch (r.code) {
@@ -50,10 +52,15 @@ export function speechError(r, { name, names = [] }, t = defaultTranslate, err =
       return t("The download from Adobe stopped. Try again: it continues where it stopped.") + nothing;
     case "already-installed":
       return t("{languages} is already installed.", { languages });
+    case "install-failed":
+      return (action === "remove" ? t("Adobe's uninstaller couldn't remove {languages}. Try again.", { languages })
+                                  : t("Adobe's installer couldn't add {languages}. Try again.", { languages })) + nothing;
+    case "disk-space":
+      return t("There isn't enough disk space. Free some up, then try again.") + nothing;
     case "app-running":
       if (r.apps_running?.length) return t("Close {apps} first, then try again.", { apps: joinNames(r.apps_running, t) }) + nothing;
   }
-  return r.message ?? t("Mud Hut gave no reason.");
+  return said(r.message);
 }
 
 /** How `add` or `remove` ended -> { state: "added" | "removed" | "refused" | "failed", message }. */

@@ -15,7 +15,7 @@
 
 import { checkAdobeUpdates, updateAdobeApps, installApp, speechPacks, speechPacksSupported } from "$lib/api.js";
 import { ukey, ykey, majorOf, outcomeMajor, outcomeFor as pickOutcome, pickRow, outcomeFromAppResult, outcomeFromTerminal,
-         outcomeFromInstall, speechFromInstall, speechFromUpdate, nextProgress, joinNames, targetLabel, activeUpdate, waitSentence } from "$lib/updates-logic.js";
+         outcomeFromInstall, speechFromInstall, speechFromUpdate, nextProgress, progressNote, isTechnical, joinNames, targetLabel, activeUpdate, waitSentence } from "$lib/updates-logic.js";
 import { speechOutcome } from "$lib/speech-packs.js";
 import { t } from "$lib/i18n";
 
@@ -36,6 +36,7 @@ export const upd = $state({
   outcomes: {},        // ykey(prefix, id, major) -> how this Collider's last run for that install ended;
                        // ukey(prefix, id) when Mud Hut did not say which install (applies to every year)
   speech: false,       // Mud Hut has `speech-packs` (checkSpeechSupport); false hides everything about them
+  details: [],         // Mud Hut's technical texts of this session, for "Copy details" (detailsText)
   speechNotes: {},     // keys as in outcomes -> what to say about that install's language packs (speechNoteView)
 });
 
@@ -192,7 +193,8 @@ function track(prefix, ev) {
     Object.assign(j, nextProgress(j, ev));
     j.bytes = typeof ev.bytes_total === "number" ? ev : null;   // only while a download runs
   } else if (ev.event === "note" && ev.msg) {
-    j.msg = ev.msg;
+    j.msg = progressNote(j.msg, ev.msg, t);
+    if (isTechnical(ev.msg)) noteDetail(ev.msg);
   } else if (ev.event === "prefix_lock") {
     j.locked = ev.held === true;   // Mud Hut 0.3.6+: false while it downloads, true once it changes the prefix
   } else if (ev.event === "app_result" && ev.app) {
@@ -235,6 +237,12 @@ export async function checkSpeechSupport() {
   try { upd.speech = (await speechPacksSupported()) === true; } catch (_) { upd.speech = false; }
 }
 
+/** Keep a technical text for "Copy details": the last 20, a repeated one once. */
+function noteDetail(text) {
+  if (text && !upd.details.includes(text)) upd.details = [...upd.details, String(text)].slice(-20);
+}
+const packReason = (r) => noteDetail(r?.speech_packs?.reason ? `Speech to Text pack left out (${r.speech_packs.reason_code ?? "no code"}): ${r.speech_packs.reason}` : null);
+
 function noteSpeech(prefix, id, note, build = note?.version) {
   if (!note) return;
   // A build ("27.0.0.40") names its year; a bare year or nothing does not, and then the note is about the app.
@@ -258,9 +266,12 @@ export async function runSpeechPacks({ prefix, action, app, name, version = null
                        locked: action === "add" ? null : true, langs: [...langs] };
   let o;
   try {
-    o = speechOutcome(await speechPacks({ action, langs, prefix, app, version, onEvent: (ev) => track(prefix, ev) }), { name, names }, t);
+    const r = await speechPacks({ action, langs, prefix, app, version, onEvent: (ev) => track(prefix, ev) });
+    if (r?.ok !== true) noteDetail(`Speech to Text ${action} (${r?.code ?? "no code"}): ${r?.message ?? "no message"}`);
+    o = speechOutcome(r, { name, names, action }, t);
   } catch (e) {
-    o = speechOutcome(null, { name, names }, t, e);
+    noteDetail(`Speech to Text ${action}: ${e}`);
+    o = speechOutcome(null, { name, names, action }, t, e);
   } finally {
     delete upd.jobs[prefix];
   }
@@ -368,6 +379,7 @@ export async function runYearlyInstall({ prefix, app, name = app, version, label
     r = await installApp({ app, method: "download", prefix, version, allowUnverified, removePrevious, speechPacks, noSpeechPack,
                            onEvent: (ev) => track(prefix, ev) });
     // Installed: on the new year's own row. Not installed: there is no such row, so on the app.
+    packReason(r);
     const { speech, ...o } = outcomeFromInstall(r, { label, name });
     noteSpeech(prefix, app, speech, major ? `${major}.` : null);
     upd.outcomes[o.state === "installed" && major ? ykey(prefix, app, major) : ukey(prefix, app)] = o;
@@ -393,6 +405,7 @@ export async function runWizardInstall({ prefix, app, name, onEvent, ...choices 
   clearOutcomes(prefix, app, null, [upd.speechNotes]);
   try {
     const r = await installApp({ app, prefix, ...choices, onEvent: (ev) => { track(prefix, ev); onEvent?.(ev); } });
+    packReason(r);
     noteSpeech(prefix, app, speechFromInstall(r, { label: name, name }));
     return r;
   } finally {

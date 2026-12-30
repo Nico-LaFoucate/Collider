@@ -52,7 +52,7 @@ const pobj = (prefix, apps, extra = {}) => ({ prefix, ok: true, apps_running: []
 beforeEach(() => {
   fake.calls.length = 0;
   upd.supported = true; upd.unsupported = null; upd.failed = null; upd.lastNetwork = null; upd.lastReachedAt = null;
-  upd.prefixes = {}; upd.jobs = {}; upd.outcomes = {}; upd.speech = false; upd.speechNotes = {};
+  upd.prefixes = {}; upd.jobs = {}; upd.outcomes = {}; upd.speech = false; upd.speechNotes = {}; upd.details = [];
   store.setUpdateHooks({ prefixChanged: () => {} });
 });
 
@@ -362,7 +362,7 @@ test("speech: adding a language is a job that waits for the apps, then a note on
 
 test("speech: a refusal, a failure and a crash end as a note with the reason; only an add can be tried again", async () => {
   fake.check = () => result([pobj(P, [pr26])]);
-  for (const [name, action, text] of [["network", "add", /^Couldn't reach Adobe/], ["install-failed", "add", /^Adobe's installer did not add/],
+  for (const [name, action, text] of [["network", "add", /^Couldn't reach Adobe/], ["install-failed", "add", /^Adobe's installer couldn't add/],
                                       ["app-running", "remove", /^Close Premiere Pro first/]]) {
     fake.speech = async ({ onEvent }) => play(name, onEvent);
     const o = await store.runSpeechPacks({ ...addPt, action });
@@ -372,6 +372,7 @@ test("speech: a refusal, a failure and a crash end as a note with the reason; on
   }
   fake.speech = async () => { throw new Error("gone"); };
   assert.equal((await store.runSpeechPacks(addPt)).state, "failed");
+  assert.ok(upd.details.some((d) => d.startsWith("Speech to Text add (install-failed): Adobe's installer did not add") && d.includes("182")), "for Copy details");
   assert.equal(store.anyJob(), false);
 });
 
@@ -384,6 +385,7 @@ test("speech: an install without its pack leaves the note with Add on the new ye
   assert.deepEqual([n.state, n.langs, n.version], ["missing", ["en"], "27.0.0.88"]);
   assert.equal(store.speechNoteFor(P, "premiere", pr26), undefined);
   assert.equal(fake.calls.filter((c) => c[0] === "speech").length, 0, "nothing is added by itself");
+  assert.ok(upd.details.some((d) => d.startsWith("Speech to Text pack left out (download-failed): its download failed (GET https://")), "for Copy details");
   fake.speech = async ({ onEvent }) => play("add", onEvent);
   await store.runSpeechPacks({ ...addPt, version: n.version, langs: n.langs, names: n.names });
   assert.equal(store.speechNoteFor(P, "premiere", pr27).state, "added");

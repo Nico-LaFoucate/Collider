@@ -25,7 +25,7 @@
   import { plug } from "$lib/plugin-job.svelte.js";
   import { updateAllPlan, updateChoices, hasVerifiedUpdate, prefixSummary, readyCount, activeUpdate, waitSentence,
            cardView, joinNames, installedLabel, targetLabel, upToSize, downloadDetail, prefixError,
-           SPEECH_APPS, SPEECH_LABEL, SPEECH_HELP, SPEECH_ENGLISH_HELP, speechEnglishLabel, speechFlags, installNote,
+           SPEECH_APPS, SPEECH_LABEL, SPEECH_HELP, SPEECH_ENGLISH_HELP, speechEnglishLabel, speechFlags, speechReason, progressNote, installNote,
            nextProgress, stageLabel, rowKey } from "$lib/updates-logic.js";
   import { open } from "@tauri-apps/plugin-dialog";
   import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -347,7 +347,7 @@
             Object.assign(mhInstall, nextProgress(mhInstall, ev));
             mhInstall.detail = downloadDetail(ev);
           } else if (ev.event === "note" && ev.msg) {
-            mhInstall.msg = ev.msg;
+            mhInstall.msg = progressNote(mhInstall.msg, ev.msg, t);
           }
         },
       });
@@ -1725,8 +1725,9 @@
                   <input type="checkbox" checked={mhEnglish || mhSpeech} disabled={mhSpeech}
                          onchange={(e) => (mhEnglish = e.currentTarget.checked)} />
                   <span>{speechEnglishLabel(mhConfirm.english.bytes, $tr)}
-                    <span class="speech-help" class:warn={!!mhConfirm.english.reason}>{mhConfirm.english.reason
-                      ? $tr("It would be left out now: {reason}.", { reason: mhConfirm.english.reason }) : $tr(SPEECH_ENGLISH_HELP)}</span>
+                    <span class="speech-help" class:warn={mhConfirm.english.out}>{!mhConfirm.english.out ? $tr(SPEECH_ENGLISH_HELP)
+                      : speechReason(mhConfirm.english.code, $tr) ? $tr("It would be left out now: {reason}.", { reason: speechReason(mhConfirm.english.code, $tr) })
+                      : $tr("It would be left out now. You can add it later in the app's menu.")}</span>
                   </span>
                 </label>
               {/if}

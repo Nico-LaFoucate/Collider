@@ -31,7 +31,7 @@
   <div class="sn">
     <span class="sn-text {view.cls}">{view.text}</span>
     {#if view.button}
-      <button class="sn-btn" disabled={!!locked} title={locked ?? ""} onclick={add}>{view.button}</button>
+      <button class="sn-btn" disabled={!!locked} title={locked ?? view.title ?? ""} onclick={add}>{view.button}</button>
     {/if}
   </div>
 {/if}

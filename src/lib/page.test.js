@@ -309,7 +309,7 @@ test("installing Premiere Pro asks about English first, with the plan's size, on
   c.openMudHut(); c.mhMethod = "download"; c.mhTarget = B;
   c.mhCatalog = [premiere];
   await c.pickInstall(c.mhCatalog[0]);
-  assert.deepEqual(c.mhConfirm.english, { bytes: 910300674, reason: null });
+  assert.deepEqual(c.mhConfirm.english, { bytes: 910300674, out: false, code: null });
   assert.deepEqual([c.mhEnglish, c.mhSpeech], [true, false]);
 });
 

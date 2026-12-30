@@ -24,15 +24,15 @@ export function untestedOnlyChoice(error) {
   return error?.code === "unverified" ? { tested: null, newest: { label: null } } : null;
 }
 
-/** The English Speech to Text option of a fresh install, from Mud Hut's plan: { bytes, reason } or null when there is nothing to
+/** The English Speech to Text option of a fresh install, from Mud Hut's plan: { bytes, out, code } or null when there is nothing to
  *  choose (another app, an older Mud Hut, no English pack for this version, or the pack is installed already).
- *  `reason`: why Mud Hut would leave it out now (a full disk). Without a plan (it failed) `supported` decides, without a size. */
+ *  `out`: Mud Hut would leave it out now, `code` says why (a full disk). Without a plan (it failed) `supported` decides, without a size. */
 export function englishOption(plan, id, supported) {
   if (id !== "premiere") return null;
   const sp = plan?.speech_packs;
   const pack = [...(sp?.would_add ?? []), ...(sp?.not_added ?? [])].find((p) => p.lang === "en");
-  if (pack && plan.dry_run === true) return { bytes: pack.download_bytes ?? null, reason: sp.would_add?.includes(pack) ? null : sp.reason ?? null };
-  return !plan && supported ? { bytes: null, reason: null } : null;
+  if (pack && plan.dry_run === true) return { bytes: pack.download_bytes ?? null, out: !sp.would_add?.includes(pack), code: sp.reason_code ?? null };
+  return !plan && supported ? { bytes: null, out: false, code: null } : null;
 }
 
 /** Where "Install into" starts: the prefix in use, so an app joins the user's other apps. The default
