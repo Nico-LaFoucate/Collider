@@ -4,9 +4,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  ukey, upToSize, downloadDetail, joinNames, majorOf, updateAllPlan, updateChoices, cardView, prefixSummary, readyCount,
+  ukey, upToSize, downloadDetail, joinNames, majorOf, updateAllPlan, cardView, prefixSummary, readyCount,
   dialogModel, dialogAction, outcomeFromAppResult, outcomeFromTerminal, outcomeFromLastUpdate,
-  outcomeFromInstall, outcomeNote, SPEECH_LABEL, SPEECH_HELP, pickRow, rowKey, ykey, outcomeFor, sameYear,
+  outcomeFromInstall, outcomeNote, SPEECH_LABEL, SPEECH_HELP, pickRow, rowKey, ykey, outcomeFor, sameYear, newestBuilds, blockedLines, installedProblem,
 } from "./updates-logic.js";
 import { readFileSync } from "node:fs";
 
@@ -14,13 +14,13 @@ import { readFileSync } from "node:fs";
 // two lab copies and a bad path (lab paths shortened to /lab).
 const REAL = JSON.parse(readFileSync(new URL("./fixtures/check-updates-mudhut-3c6e464.json", import.meta.url), "utf8"));
 
-// The contract's Premiere row (verified point update, a newer unverified build, a new yearly version).
+// A Premiere row: an update and a new yearly version (`verified` as Mud Hut up to 0.3.16 means it).
 const premiere = () => ({
   id: "premiere", name: "Premiere Pro", sap: "PPRO",
   installed: { version: "26.3.0.12", base: "26.0", year: 2026, managed_by: "hdpim" },
   update: { kind: "in_place", to: "26.5.2.3", label: "26.5.2", verified: true, download_bytes: 187000000,
             can_update: true, blocked_reason: null },
-  newer_unverified: { to: "26.6.0.1", label: "26.6" },
+  newer_unverified: null,
   new_major: { year: 2027, to: "27.0.0.40", label: "2027", verified: false },
   related: ["aftereffects", "mediaencoder"],
 });
@@ -29,7 +29,7 @@ const aftereffects = () => ({
   update: { kind: "in_place", to: "26.5.0.9", label: "26.5", verified: true, download_bytes: 2400000000, can_update: true },
   newer_unverified: null, new_major: null, related: ["premiere"],
 });
-const photoshopUnverified = () => ({
+const photoshop = () => ({
   id: "photoshop", name: "Photoshop", installed: { version: "27.0.1.4", year: 2026, managed_by: "hdpim" },
   update: { kind: "in_place", to: "27.1.0.3", label: "27.1", verified: false, download_bytes: 900000000, can_update: true },
   newer_unverified: null, new_major: null, related: [],
@@ -59,17 +59,46 @@ test("sizes and names read plainly", () => {
   assert.equal(majorOf("27.0.0.40"), "27");
 });
 
-test("update all covers verified point updates only", () => {
+test("update all covers every update that can run now, tested by Neutron or not", () => {
   const blocked = { ...aftereffects(), update: { ...aftereffects().update, can_update: false,
                                                  blocked_reason: "Update Neutron first." } };
-  const plan = updateAllPlan([premiere(), blocked, photoshopUnverified(), upToDate()]);
-  assert.deepEqual(plan.include.map((r) => r.id), ["premiere"]);
-  assert.equal(plan.exclude.length, 2);
-  assert.equal(plan.exclude[0].why, "Update Neutron first.");
-  assert.equal(plan.exclude[1].unverified, true);
+  const plan = updateAllPlan([premiere(), blocked, photoshop(), upToDate()]);
+  assert.deepEqual(plan.include.map((r) => r.id), ["premiere", "photoshop"]);
+  assert.deepEqual(plan.exclude.map((e) => [e.row.id, e.why]), [["aftereffects", "Update Neutron first."]]);
 });
 
-test("card: a verified update shows the pill and an enabled Update button", () => {
+test("a Mud Hut up to 0.3.16: the newest build is the update, and the run names it", () => {
+  const old = { ...premiere(), newer_unverified: { to: "26.6.0.1", label: "26.6" } };
+  const [row, ps] = newestBuilds(pstate([old, photoshop()])).apps;
+  assert.deepEqual([row.update.to, row.update.label, row.update.can_update, row.newer_unverified], ["26.6.0.1", "26.6", true, null]);
+  assert.equal(cardView({ row, pstate: pstate([row]) }).pills[0].text, "Update 26.3.0.12 → 26.6");
+  assert.equal(dialogModel({ kind: "update", row }, { prefixName: "A" }).lines[0], "Premiere Pro 26.3.0.12 → 26.6, downloaded from Adobe.",
+               "no size: Mud Hut sized the other build");
+  assert.equal(dialogAction({ kind: "update", row }).to, "26.6.0.1");
+  assert.equal(dialogAction({ kind: "finish", row }).to, "26.6.0.1");
+  // Without --to that Mud Hut takes the build it tested, so several apps run one by one.
+  assert.deepEqual(dialogAction({ kind: "all", rows: [row, ps] }).runs, [{ app: "premiere", to: "26.6.0.1" }, { app: "photoshop", to: "27.1.0.3" }]);
+  assert.deepEqual(newestBuilds({ prefix: "/p", ok: false, error: "x" }), { prefix: "/p", ok: false, error: "x" });
+});
+
+test("a version with a known problem: its reason, never the update; an installed one has the way back", () => {
+  const row = { ...premiere(), blocked: [{ to: "27.0.1.7", label: "27.0.1", year: 2027, reason: "No window." },
+                                         { to: "26.6.0.1", label: "26.6", year: null, reason: "It crashes at start." }] };
+  assert.deepEqual(blockedLines(row), ["Premiere Pro 2027 has a known problem on Neutron and can't be installed: No window.",
+                                       "Premiere Pro 26.6 has a known problem on Neutron and can't be installed: It crashes at start."]);
+  assert.deepEqual(blockedLines(premiere()), []);
+  const m = dialogModel({ kind: "update", row }, { prefixName: "A" });
+  assert.match(m.lines[0], /→ 26\.5\.2,/);
+  assert.equal(m.lines[1], "Premiere Pro 26.6 has a known problem on Neutron and can't be installed: It crashes at start.");
+  const on = (extra) => installedProblem({ ...row, installed: { ...row.installed, blocked_reason: "It crashes at start.", ...extra } }, "/p q");
+  assert.deepEqual(on({ rollback: true }), {
+    text: "Premiere Pro 26.3.0.12 has a known problem on Neutron: It crashes at start. To go back to the version before, run this in a terminal:",
+    command: "mudhut rollback --prefix '/p q' --app premiere" });
+  assert.deepEqual(on({ rollback: false }), { text: "Premiere Pro 26.3.0.12 has a known problem on Neutron: It crashes at start.", command: null });
+  assert.equal(installedProblem(row, "/p"), null);
+});
+
+test("card: an update shows the pill and an enabled Update button", () => {
   const v = cardView({ row: premiere(), id: "premiere", pstate: pstate([premiere()]) });
   assert.equal(v.pills[0].text, "Update 26.3.0.12 → 26.5.2");
   assert.equal(v.pills[0].cls, "warn");
@@ -150,10 +179,10 @@ test("card: an install Mud Hut reports (not started by this Collider) is called 
   assert.equal(cardView({ row: premiere(), pstate: old }).launchLock, "Wait for the Premiere Pro update to finish.");
 });
 
-test("card: an unverified build and a yearly version", () => {
-  const v = cardView({ row: photoshopUnverified(), pstate: pstate([photoshopUnverified()]) });
-  assert.equal(v.pills[0].text, "27.1 available · not yet tested");
-  assert.deepEqual([v.button.label, v.button.action], ["Update…", "unverified"]);
+test("card: a build Neutron never tested is an update like any other; a yearly version", () => {
+  const v = cardView({ row: photoshop(), pstate: pstate([photoshop()]) });
+  assert.equal(v.pills[0].text, "Update 27.0.1.4 → 27.1");
+  assert.deepEqual([v.button.label, v.button.action], ["Update", "update"]);
   const yearlyOnly = { ...premiere(), update: null };
   const y = cardView({ row: yearlyOnly, pstate: pstate([yearlyOnly]) });
   assert.deepEqual([y.button.label, y.button.action], ["Install 2027…", "yearly"]);
@@ -204,14 +233,14 @@ test("prefix summary line", () => {
   assert.deepEqual(prefixSummary({ pstate: pstate([premiere(), upToDate()]) }),
                    { dot: "warn", text: "Premiere Pro 26.5.2 is available", action: { kind: "update", id: "premiere" } });
   assert.equal(prefixSummary({ pstate: pstate([premiere(), aftereffects()]) }).text, "2 updates available");
-  assert.equal(prefixSummary({ pstate: pstate([photoshopUnverified()]) }).text, "1 update not yet tested by Neutron");
+  assert.equal(prefixSummary({ pstate: pstate([photoshop()]) }).text, "Photoshop 27.1 is available");
   assert.equal(prefixSummary({ pstate: pstate([premiere()]), outcomes: { premiere: { state: "incomplete" } } }).dot, "bad");
   const job = { kind: "update", apps: ["premiere"], app: "premiere", stage: "download", pct: 42 };
   assert.equal(prefixSummary({ pstate: pstate([premiere()]), job }).text, "Updating Premiere Pro… 42%");
   assert.equal(readyCount({ "/a": pstate([premiere(), aftereffects()]), "/b": pstate([premiere()]) }), 3);
 });
 
-test("dialog: one verified update", () => {
+test("dialog: one update", () => {
   const m = dialogModel({ kind: "update", row: premiere(), related: [aftereffects()] },
                         { prefixName: "Adobe 2026", snapshot: true });
   assert.equal(m.title, "Update Premiere Pro?");
@@ -240,26 +269,20 @@ test("dialog: a Windows copy Mud Hut must register first says so", () => {
 });
 
 test("dialog: update all lists what it covers and what it leaves out", () => {
-  const apps = [photoshopUnverified(), premiere(), aftereffects(),
+  const apps = [photoshop(), premiere(), aftereffects(),
                 { ...premiere(), id: "blocked", name: "Blocked", update: { to: "2", verified: true, can_update: false, blocked_reason: "Update Neutron first." } }];
-  const req = { kind: "all", rows: updateChoices(apps), excluded: updateAllPlan(apps).exclude };
+  const req = { kind: "all", rows: updateAllPlan(apps).include, excluded: updateAllPlan(apps).exclude };
   const m = dialogModel(req, { prefixName: "Adobe 2026" });
   assert.equal(m.title, "Update apps in “Adobe 2026”?");
-  assert.deepEqual(m.picks, [{ key: "app:premiere", checked: true, untested: false, label: "Premiere Pro 26.3.0.12 → 26.5.2" },
-                             { key: "app:aftereffects", checked: true, untested: false, label: "After Effects 26.3.0.5 → 26.5" },
-                             { key: "app:photoshop", checked: false, untested: true, label: m.picks[2].label }]);
-  assert.match(m.picks[2].label, /^Photoshop .* → 27\.1$/);
-  assert.equal(m.lines[0], "They update one after another, up to 2.6 GB to download in total.");
+  assert.deepEqual(m.picks, [{ key: "app:photoshop", checked: true, label: m.picks[0].label },
+                             { key: "app:premiere", checked: true, label: "Premiere Pro 26.3.0.12 → 26.5.2" },
+                             { key: "app:aftereffects", checked: true, label: "After Effects 26.3.0.5 → 26.5" }]);
+  assert.match(m.picks[0].label, /^Photoshop .* → 27\.1$/);
+  assert.equal(m.lines[0], "They update one after another, up to 3.5 GB to download in total.");
   assert.equal(m.lines[1], "You can keep using the apps in “Adobe 2026” while the updates download. They finish once every Adobe app there is closed.");
   assert.equal(m.lines[3], "Not included: Blocked. Update Neutron first.");
-  assert.equal(m.confirm, "Update 2 apps");
-  assert.equal(dialogAction(req).allowUnverified, false, "an untested build only after its box is checked");
-
-  const all = { "app:photoshop": true };
-  const w = dialogModel(req, { prefixName: "Adobe 2026", choices: all });
-  assert.equal(w.confirm, "Update all");
-  assert.deepEqual(dialogAction(req, all),
-                   { op: "update", apps: ["premiere", "aftereffects", "photoshop"], to: null, allowUnverified: true });
+  assert.equal(m.confirm, "Update all");
+  assert.deepEqual(dialogAction(req), { op: "update", apps: ["photoshop", "premiere", "aftereffects"], to: null });
 });
 
 test("dialog: update all with some apps left out", () => {
@@ -276,13 +299,13 @@ test("dialog: update all with some apps left out", () => {
   assert.equal(two.confirm, "Update 2 apps");
   assert.ok(!two.lines.includes(hint));
   assert.deepEqual(dialogAction(req, { "app:photoshop": false }),
-                   { op: "update", apps: ["premiere", "aftereffects"], to: null, allowUnverified: false });
+                   { op: "update", apps: ["premiere", "aftereffects"], to: null });
 
   const one = at({ "app:premiere": false, "app:aftereffects": false });
   assert.deepEqual([one.confirm, one.lines[0]], ["Update Photoshop", "Up to 1.5 GB to download."]);
   assert.ok(!one.lines.includes(hint), "neither of the linked apps is chosen");
   assert.deepEqual(dialogAction(req, { "app:premiere": false, "app:aftereffects": false }),
-                   { op: "update", apps: ["photoshop"], to: "2.0.photoshop", allowUnverified: false });
+                   { op: "update", apps: ["photoshop"], to: "2.0.photoshop" });
 
   assert.ok(at({ "app:aftereffects": false }).lines.includes(hint));
   const none = { "app:premiere": false, "app:aftereffects": false, "app:photoshop": false };
@@ -290,25 +313,18 @@ test("dialog: update all with some apps left out", () => {
   assert.equal(dialogAction(req, none), null, "nothing runs");
 });
 
-test("dialog: a build Neutron has not verified", () => {
-  const row = premiere();
-  const m = dialogModel({ kind: "unverified", row, target: row.newer_unverified }, { prefixName: "Adobe 2026" });
-  assert.equal(m.title, "Premiere Pro 26.6 is not yet tested by Neutron.");
-  assert.equal(m.lines[0], "There may be issues we are currently unaware of.");
-  assert.equal(m.lines[1], "Premiere Pro 26.5.2 is tested by Neutron, if you'd rather update to that.");
-  assert.equal(m.lines[2], "Premiere Pro 26.3.0.12 → 26.6, downloaded from Adobe.");
-  assert.deepEqual([m.confirm, m.cancel], ["Update anyway", "Wait"]);
-  const ps = photoshopUnverified();
-  const p = dialogModel({ kind: "unverified", row: ps, target: ps.update }, { prefixName: "Adobe 2026" });
-  assert.equal(p.lines[1], "Once Neutron has tested it, it shows here as a normal update.");
-  assert.match(p.lines[2], /up to 900 MB/);
+test("no dialog says anything about tested versions", () => {
+  const rows = [premiere(), photoshop()];
+  for (const req of [{ kind: "update", row: photoshop() }, { kind: "yearly", row: premiere() }, { kind: "finish", row: photoshop() }, { kind: "all", rows }]) {
+    const m = dialogModel(req, { prefixName: "A", speech: true });
+    assert.doesNotMatch(JSON.stringify(m), /tested|verified|recommend|anyway/i, req.kind);
+  }
 });
 
 test("dialog: a yearly version, with remove-previous and (Premiere Pro, Media Encoder) speech packs", () => {
   const m = dialogModel({ kind: "yearly", row: premiere() }, { prefixName: "Adobe 2026" });
   assert.equal(m.title, "Install Premiere Pro 2027?");
   assert.equal(m.lines[1], "It installs next to Premiere Pro 2026, which stays as it is unless you choose to remove it.");
-  assert.ok(m.lines.includes("Premiere Pro 2027 is not yet tested by Neutron. There may be issues we are currently unaware of."));
   assert.deepEqual(m.options.map((o) => [o.key, o.value]), [["removePrevious", false], ["speechPacks", false]]);
   assert.equal(m.options[1].label, SPEECH_LABEL);
   assert.equal(SPEECH_LABEL, "All 16 languages (14.5 GB)", "Mud Hut measured 14.49 GB per app");
@@ -330,23 +346,19 @@ test("dialog: a yearly version, with remove-previous and (Premiere Pro, Media En
 test("dialog actions: what runs on confirm", () => {
   const row = premiere();
   assert.deepEqual(dialogAction({ kind: "update", row, related: [aftereffects()] }, {}),
-                   { op: "update", apps: ["premiere"], to: "26.5.2.3", allowUnverified: false });
+                   { op: "update", apps: ["premiere"], to: "26.5.2.3" });
   assert.deepEqual(dialogAction({ kind: "update", row, related: [aftereffects()] }, { "also:aftereffects": true }),
-                   { op: "update", apps: ["premiere", "aftereffects"], to: null, allowUnverified: false });
-  assert.deepEqual(dialogAction({ kind: "unverified", row, target: row.newer_unverified }),
-                   { op: "update", apps: ["premiere"], to: "26.6.0.1", allowUnverified: true });
+                   { op: "update", apps: ["premiere", "aftereffects"], to: null });
   assert.deepEqual(dialogAction({ kind: "all", rows: [row, aftereffects()] }),
-                   { op: "update", apps: ["premiere", "aftereffects"], to: null, allowUnverified: false });
+                   { op: "update", apps: ["premiere", "aftereffects"], to: null });
   assert.deepEqual(dialogAction({ kind: "yearly", row }, { removePrevious: true }),
-                   { op: "install", app: "premiere", version: "27", label: "Premiere Pro 2027", allowUnverified: true,
+                   { op: "install", app: "premiere", version: "27", label: "Premiere Pro 2027",
                      removePrevious: "26.3.0.12", speechPacks: false, noSpeechPack: false }, "the version the dialog named, never \"every older one\"");
   const y2025 = { ...premiere(), installed: { version: "25.6.0.5", year: 2025, managed_by: "hdpim" } };
   assert.equal(dialogAction({ kind: "yearly", row: y2025 }, { removePrevious: true }).removePrevious, "25.6.0.5");
   // Mud Hut's own `major` wins (Photoshop 2027 is major 28, never the year).
-  const ps = { ...photoshopUnverified(), new_major: { year: 2027, to: "28.0.0.50", label: "2027", major: 28, verified: true } };
+  const ps = { ...photoshop(), new_major: { year: 2027, to: "28.0.0.50", label: "2027", major: 28, verified: true } };
   assert.equal(dialogAction({ kind: "yearly", row: ps }).version, "28");
-  assert.equal(dialogAction({ kind: "yearly", row: ps }).allowUnverified, false,
-               "a verified yearly version needs no --allow-unverified");
 });
 
 test("dialog actions: another installed year the dialog did not name is never part of the run", () => {
@@ -365,14 +377,14 @@ test("dialog actions: another installed year the dialog did not name is never pa
   assert.equal(dialogAction({ kind: "all", rows: [y2025, y2026, ae] }, {}, [y2025, y2026, ae]).runs, undefined,
                "every installed year was confirmed");
   // The check boxes and the other years together: one run per confirmed install, with its own build, and nothing of an
-  // app that was not chosen. An untested build that was chosen is allowed, never one of the app that was left out.
-  const ps = { ...photoshopUnverified(), update: { ...premiere().update, to: "28.0.0.50", label: "28.0", verified: false } };
+  // app that was not chosen.
+  const ps = { ...photoshop(), update: { ...premiere().update, to: "28.0.0.50", label: "28.0", verified: false } };
   const mixed = dialogAction({ kind: "all", rows: [y2026, ae, ps] }, { "app:aftereffects": false, "app:photoshop": true },
                              [y2025, y2026, ae, ps]);
-  assert.deepEqual(mixed, { op: "update", apps: ["premiere", "photoshop"], to: null, allowUnverified: true,
+  assert.deepEqual(mixed, { op: "update", apps: ["premiere", "photoshop"], to: null,
                             runs: [{ app: "premiere", to: "26.5.2.3" }, { app: "photoshop", to: "28.0.0.50" }] });
   assert.deepEqual(dialogAction({ kind: "all", rows: [y2026, ae] }, { "app:aftereffects": false }, [y2025, y2026, ae]),
-                   { op: "update", apps: ["premiere"], to: "26.5.2.3", allowUnverified: false }, "one install: its build is enough");
+                   { op: "update", apps: ["premiere"], to: "26.5.2.3" }, "one install: its build is enough");
   // Finishing 2026's update names 2026's build, also when Mud Hut no longer lists an update for it.
   assert.equal(dialogAction({ kind: "finish", row: y2026 }, {}, [y2025, y2026]).to, "26.5.2.3");
   assert.equal(dialogAction({ kind: "finish", row: { ...y2026, update: null } }, {}, [y2025, y2026]).to, "26.3.0.12");
@@ -414,23 +426,24 @@ test("the real Mud Hut output (3c6e464) renders: sizes are upper bounds, never c
   const prem = ae.apps.find((a) => a.id === "premiere");
   assert.equal(prem.update.verified, false);
   const card = cardView({ row: prem, pstate: ae });
-  assert.equal(card.pills[0].text, "26.5.2 available · not yet tested");
-  const unv = dialogModel({ kind: "unverified", row: prem, target: prem.update }, { prefixName: "AE2026" });
+  assert.equal(card.pills[0].text, "Update 26.3 → 26.5.2");
+  const unv = dialogModel({ kind: "update", row: prem }, { prefixName: "AE2026" });
   assert.ok(unv.lines.includes("Premiere Pro 26.3 → 26.5.2, downloaded from Adobe (up to 4 GB)."), unv.lines.join("|"));
   const lr = ae.apps.find((a) => a.id === "lightroom");
   const one = dialogModel({ kind: "update", row: lr }, { prefixName: "AE2026" });
   assert.equal(one.lines[0], "Lightroom Classic 15.4.1 → 15.6, downloaded from Adobe (up to 3.1 GB).");
   // changed_bytes is never shown as a size: premiere's 3.19 GB would read "3.2 GB".
   assert.ok(!JSON.stringify([unv, one]).includes("3.2 GB"));
-  assert.deepEqual(updateAllPlan(ae.apps).include.map((r) => r.id), ["lightroom"]);
-  assert.equal(prefixSummary({ pstate: ae }).text, "Lightroom Classic 15.6 is available");
+  assert.deepEqual(updateAllPlan(ae.apps).include.map((r) => r.id),
+                   ["premiere", "aftereffects", "illustrator", "animate", "lightroom", "mediaencoder"]);
+  assert.equal(prefixSummary({ pstate: ae }).text, "6 updates available");
   assert.equal(outcomeFromLastUpdate(ae.last_update), null, "a successful last_update is not an outcome to show");
   // The copy without Adobe's records: adopt, and a new yearly version with Mud Hut's major.
   const lp = lrc.apps.find((a) => a.id === "premiere");
   assert.equal(lp.update.adopt, true);
   assert.ok(dialogModel({ kind: "update", row: lp }, { prefixName: "LrcRelease" }).lines.some((l) => l.includes("registers it")));
   assert.deepEqual(dialogAction({ kind: "yearly", row: lp }, {}),
-                   { op: "install", app: "premiere", version: "26", label: "Premiere Pro 2026", allowUnverified: true,
+                   { op: "install", app: "premiere", version: "26", label: "Premiere Pro 2026",
                      removePrevious: null, speechPacks: false, noSpeechPack: false });
   assert.equal(prefixSummary({ pstate: bad }).text, "This is not a prefix (it has no drive_c folder).");
 });

@@ -314,17 +314,16 @@ export async function mudhutApps(source = null) {
  *  event live: { event:"progress", stage, pct, msg } / { event:"note", msg } /
  *  the terminal { event:"result", ... }. Resolves with the terminal result (with `exit` when Mud
  *  Hut exited non-zero after it; `ok:false` is then a failure in Mud Hut's words), or rejects with
- *  the error message. `version` picks a yearly version (`--version MAJOR`), `allowUnverified`
- *  is the user's informed choice of Adobe's newest build, tested by Neutron or not, `speechPacks`
+ *  the error message. `version` picks a yearly version (`--version MAJOR`; without it the newest), `speechPacks`
  *  adds all 16 Speech to Text languages, `noSpeechPack` leaves out the English one that Premiere Pro comes with
  *  (never both), `removePrevious` is the one older version to
  *  remove once this one is installed (the result's `removed_previous` says what happened to it). `dryRun` only asks for the
- *  plan: the build, `verified`, and Adobe's `newest` when that is another build. */
-export async function installApp({ app, method, prefix, source = null, version = null, allowUnverified = false,
+ *  plan: the build, and the `versions` Adobe offers. */
+export async function installApp({ app, method, prefix, source = null, version = null,
                                    speechPacks = false, noSpeechPack = false, removePrevious = null, dryRun = false, onEvent }) {
   const channel = new Channel();
   channel.onmessage = (ev) => onEvent?.(ev);
-  return await invoke("install_app", { app, method, prefix, source, version, allowUnverified, speechPacks, noSpeechPack,
+  return await invoke("install_app", { app, method, prefix, source, version, speechPacks, noSpeechPack,
                                        removePrevious, dryRun, onEvent: channel });
 }
 
@@ -343,10 +342,10 @@ export async function checkAdobeUpdates(prefixes, { maxAge = null, refresh = fal
  *  message, log}). Resolves with Mud Hut's terminal object as data whatever happened: the result
  *  ({ok, prefix, apps}, `exit` when non-zero) or the error ({event:"error", ok:false, code, exit,
  *  message, apps_running, prefix_changed}). Rejects only when Mud Hut could not run or said nothing. */
-export async function updateAdobeApps({ prefix, apps, to = null, allowUnverified = false, noSnapshot = false, onEvent }) {
+export async function updateAdobeApps({ prefix, apps, to = null, noSnapshot = false, onEvent }) {
   const channel = new Channel();
   channel.onmessage = (ev) => onEvent?.(ev);
-  return await invoke("update_adobe_apps", { prefix, apps, to, allowUnverified, noSnapshot, onEvent: channel });
+  return await invoke("update_adobe_apps", { prefix, apps, to, noSnapshot, onEvent: channel });
 }
 
 /** "Remove…" in an app's menu: remove one Adobe app from `prefix` with Adobe's own uninstaller

@@ -5,7 +5,7 @@
 // the same wherever the user looks.
 //
 // Collider is the GUI for Mud Hut here and never the authority: whether an update exists, whether
-// Neutron has verified it, whether it can run now and how it is applied are all Mud Hut's answers
+// it can run now and how it is applied are all Mud Hut's answers
 // (`mudhut check-updates`, `mudhut update`). Collider decides only WHEN to ask and WHAT the user
 // clicked, and shows Mud Hut's sentences as Mud Hut wrote them.
 //
@@ -15,7 +15,7 @@
 
 import { checkAdobeUpdates, updateAdobeApps, installApp, speechPacks, speechPacksSupported } from "$lib/api.js";
 import { ukey, ykey, majorOf, outcomeMajor, outcomeFor as pickOutcome, pickRow, outcomeFromAppResult, outcomeFromTerminal,
-         outcomeFromInstall, speechFromInstall, speechFromUpdate, nextProgress, progressNote, isTechnical, joinNames, targetLabel, activeUpdate, waitSentence } from "$lib/updates-logic.js";
+         outcomeFromInstall, speechFromInstall, speechFromUpdate, nextProgress, progressNote, isTechnical, joinNames, targetLabel, activeUpdate, waitSentence, newestBuilds } from "$lib/updates-logic.js";
 import { speechOutcome } from "$lib/speech-packs.js";
 import { t } from "$lib/i18n";
 
@@ -93,7 +93,7 @@ async function runCheck(prefixes, { refresh, offline, partial }) {
     if (reached && !(Date.parse(upd.lastReachedAt) > Date.parse(reached))) upd.lastReachedAt = reached;
     const before = upd.prefixes;
     const next = partial ? { ...before } : {};
-    for (const p of r.prefixes ?? []) next[p.prefix] = p;
+    for (const p of r.prefixes ?? []) next[p.prefix] = newestBuilds(p);
     upd.prefixes = next;
     noticeFinished(before, next);
     syncFollowing();
@@ -210,7 +210,7 @@ function labelOf(prefix, id, build) {
   if (!build) return null;
   for (const r of upd.prefixes[prefix]?.apps ?? []) {
     if (r?.id !== id) continue;
-    for (const t of [r.update, r.newer_unverified]) if (t?.to === build) return targetLabel(t);
+    if (r.update?.to === build) return targetLabel(r.update);
   }
   return null;
 }
@@ -291,11 +291,10 @@ export async function runSpeechPacks({ prefix, action, app, name, version = null
  *   to              the exact build the user saw (one app)
  *   runs            [{ app, to }] when each app needs its own `--to` (another year of one is installed
  *                   and was not confirmed): one Mud Hut run after another, shown as one job
- *   allowUnverified the user chose a build Neutron has not verified
  *   noSnapshot      the Preferences backup setting is off
  *   labels          { id: target label } for the success pills
  */
-export async function runUpdate({ prefix, apps, to = null, runs = null, allowUnverified = false, noSnapshot = false, labels = {} }) {
+export async function runUpdate({ prefix, apps, to = null, runs = null, noSnapshot = false, labels = {} }) {
   if (upd.jobs[prefix] || !apps?.length) return null;
   const todo = runs ? runs.map((x) => ({ apps: [x.app], to: x.to })) : [{ apps, to }];
   for (const x of todo) {
@@ -309,7 +308,7 @@ export async function runUpdate({ prefix, apps, to = null, runs = null, allowUnv
   try {
     for (const [i, x] of todo.entries()) {
       upd.jobs[prefix].later = todo.length - 1 - i;   // Mud Hut runs only this Collider starts (the close question says so)
-      r = await runOne(prefix, { ...x, allowUnverified, noSnapshot });
+      r = await runOne(prefix, { ...x, noSnapshot });
     }
   } finally {
     delete upd.jobs[prefix];
@@ -320,11 +319,11 @@ export async function runUpdate({ prefix, apps, to = null, runs = null, allowUnv
 }
 
 // One `mudhut update` of a job: its events, then its answer, into the store.
-async function runOne(prefix, { apps, to, allowUnverified, noSnapshot }) {
+async function runOne(prefix, { apps, to, noSnapshot }) {
   const major = majorOf(to);
   Object.assign(upd.jobs[prefix], { app: apps[0], stage: "starting", pct: 0, msg: "", bytes: null });
   try {
-    const r = await updateAdobeApps({ prefix, apps, to, allowUnverified, noSnapshot, onEvent: (ev) => track(prefix, ev) });
+    const r = await updateAdobeApps({ prefix, apps, to, noSnapshot, onEvent: (ev) => track(prefix, ev) });
     if (r) settle(prefix, apps, r, major);
     for (const x of Array.isArray(r?.without_speech_pack) ? r.without_speech_pack : []) {
       noteSpeech(prefix, x.app, speechFromUpdate(x, nameOf(prefix, x.app)), x.version);
@@ -368,7 +367,7 @@ function reported(prefix, id, major) {
  * Install a new yearly version (`mudhut install APP --method download --version MAJOR`), which
  * holds the prefix like an update does, so it is a job of the same kind on the card.
  */
-export async function runYearlyInstall({ prefix, app, name = app, version, label, allowUnverified = false,
+export async function runYearlyInstall({ prefix, app, name = app, version, label,
                                          removePrevious = null, speechPacks = false, noSpeechPack = false }) {
   if (upd.jobs[prefix]) return null;
   const major = majorOf(String(version));   // the new year's own row shows how its install went
@@ -376,7 +375,7 @@ export async function runYearlyInstall({ prefix, app, name = app, version, label
   upd.jobs[prefix] = { kind: "install", apps: [app], app, stage: "starting", pct: 0, msg: "", label, locked: null };
   let r = null;
   try {
-    r = await installApp({ app, method: "download", prefix, version, allowUnverified, removePrevious, speechPacks, noSpeechPack,
+    r = await installApp({ app, method: "download", prefix, version, removePrevious, speechPacks, noSpeechPack,
                            onEvent: (ev) => track(prefix, ev) });
     // Installed: on the new year's own row. Not installed: there is no such row, so on the app.
     packReason(r);
@@ -416,9 +415,9 @@ export async function runWizardInstall({ prefix, app, name, onEvent, ...choices 
 }
 
 /** The labels to show on success, from the rows the user confirmed. */
-export function targetLabels(rows, target = null) {
+export function targetLabels(rows) {
   const out = {};
-  for (const r of rows ?? []) out[r.id] = targetLabel(target ?? r.update);
+  for (const r of rows ?? []) out[r.id] = targetLabel(r.update);
   return out;
 }
 

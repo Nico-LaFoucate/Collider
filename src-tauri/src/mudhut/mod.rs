@@ -284,16 +284,16 @@ pub fn install_stream(
     install_stream_with(&mudhut_bin(), app, method, prefix, source, opts, &mut on_event)
 }
 
+/// Users get Adobe's newest build without a question about whether Neutron tested it (the owner's
+/// decision, 2026-12-29). A Mud Hut up to 0.3.16 needs this flag for that; a later one ignores it.
+const ANY_BUILD: &str = "--allow-unverified";
+
 /// The install choices the user can make beyond app, method and target.
 #[derive(Debug, Default, Clone)]
 pub struct InstallOpts {
     /// `--version MAJOR`: a specific yearly version (e.g. the 2027 apps) instead of the newest.
     pub version: Option<String>,
-    /// `--allow-unverified`: the user chose Adobe's newest build (of `version`, if set) knowing
-    /// Neutron has not tested it (his call, 2026-10-24). Without it Mud Hut installs the newest
-    /// TESTED build, and refuses (`code: "unverified"`) a chosen yearly version with none.
-    pub allow_unverified: bool,
-    /// `--dry-run`: only the plan (which build, tested or not, Adobe's newest); nothing is
+    /// `--dry-run`: only the plan (which build, which versions Adobe offers); nothing is
     /// downloaded or installed.
     pub dry_run: bool,
     /// `--speech-packs`: also install all 16 Speech to Text languages (about 14.5 GB). Off unless
@@ -331,8 +331,8 @@ fn install_stream_with(
         args.push("--version".into());
         args.push(v.clone());
     }
-    if opts.allow_unverified {
-        args.push("--allow-unverified".into());
+    if method == "download" {
+        args.push(ANY_BUILD.into());
     }
     if opts.speech_packs {
         args.push("--speech-packs".into());
@@ -388,9 +388,6 @@ fn remove_version(bin: &str, app: &str, prefix: &str, version: &str, on_event: &
 pub struct UpdateOpts {
     /// `--to BUILD`: the exact build the user saw and chose (one app only).
     pub to: Option<String>,
-    /// `--allow-unverified`: the user chose a build Neutron has not verified, after the dialog
-    /// told them so.
-    pub allow_unverified: bool,
     /// `--no-snapshot`: the user turned off "Keep a backup copy before updating".
     pub no_snapshot: bool,
 }
@@ -402,9 +399,7 @@ fn update_args(prefix: &str, apps: &[String], opts: &UpdateOpts) -> Vec<String> 
         args.push("--to".into());
         args.push(t.clone());
     }
-    if opts.allow_unverified {
-        args.push("--allow-unverified".into());
-    }
+    args.push(ANY_BUILD.into());
     if opts.no_snapshot {
         args.push("--no-snapshot".into());
     }
@@ -805,7 +800,7 @@ pub(crate) mod tests {
     #[test]
     fn a_plan_is_a_dry_run_with_the_same_choices() {
         let f = fake("echo '{\"event\":\"result\",\"ok\":true,\"dry_run\":true}'\n");
-        let o = InstallOpts { allow_unverified: true, dry_run: true, ..InstallOpts::default() };
+        let o = InstallOpts { dry_run: true, ..InstallOpts::default() };
         install_stream_with(&f.bin, "premiere", "download", "/p", None, &o, &mut |_| {}).unwrap();
         assert_eq!(argv(&f), ["--json", "install", "premiere", "--method", "download", "--prefix", "/p",
                               "--allow-unverified", "--dry-run"]);
@@ -926,8 +921,8 @@ pub(crate) mod tests {
 
     // --- update ----------------------------------------------------------------------------
 
-    fn upd_opts(to: Option<&str>, allow_unverified: bool, no_snapshot: bool) -> UpdateOpts {
-        UpdateOpts { to: to.map(str::to_string), allow_unverified, no_snapshot }
+    fn upd_opts(to: Option<&str>, no_snapshot: bool) -> UpdateOpts {
+        UpdateOpts { to: to.map(str::to_string), no_snapshot }
     }
     fn run_update(f: &Fake, apps: &[&str], o: &UpdateOpts) -> (anyhow::Result<Value>, Vec<Value>) {
         let apps: Vec<String> = apps.iter().map(|a| a.to_string()).collect();
@@ -939,12 +934,12 @@ pub(crate) mod tests {
     #[test]
     fn update_argv_is_exact() {
         let f = fake_output("{\"event\":\"result\",\"ok\":true,\"prefix\":\"p\",\"apps\":[]}\n", "", 0);
-        run_update(&f, &["premiere"], &upd_opts(Some("26.6.0.1"), true, true)).0.unwrap();
+        run_update(&f, &["premiere"], &upd_opts(Some("26.6.0.1"), true)).0.unwrap();
         assert_eq!(argv(&f), ["--json", "update", "--prefix", "/home/u/Neutron Prefixes/Adobe 2026", "premiere",
                               "--to", "26.6.0.1", "--allow-unverified", "--no-snapshot"]);
-        run_update(&f, &["premiere", "aftereffects"], &upd_opts(None, false, false)).0.unwrap();
+        run_update(&f, &["premiere", "aftereffects"], &upd_opts(None, false)).0.unwrap();
         assert_eq!(argv(&f), ["--json", "update", "--prefix", "/home/u/Neutron Prefixes/Adobe 2026", "premiere",
-                              "aftereffects"], "no --all, no --to, no flags the user did not choose");
+                              "aftereffects", "--allow-unverified"], "no --all, no --to");
     }
 
     #[test]
@@ -965,7 +960,7 @@ pub(crate) mod tests {
             r#"{"event":"app_result","app":"premiere","ok":true,"from":"26.3.0.12","to":"26.5.2.3"}"#, "\n",
             r#"{"event":"result","ok":true,"prefix":"/home/u/Neutron Prefixes/Adobe 2026","apps":[{"app":"premiere","ok":true,"from":"26.3.0.12","to":"26.5.2.3"}]}"#, "\n"),
             "", 0);
-        let (r, seen) = run_update(&f, &["premiere"], &upd_opts(Some("26.5.2.3"), false, false));
+        let (r, seen) = run_update(&f, &["premiere"], &upd_opts(Some("26.5.2.3"), false));
         let r = r.unwrap();
         assert_eq!(r["ok"], true);
         assert!(r.get("exit").is_none());
@@ -1068,16 +1063,16 @@ pub(crate) mod tests {
     #[test]
     fn install_argv_with_yearly_and_speech_options() {
         let f = fake_output("{\"event\":\"result\",\"ok\":true}\n", "", 0);
-        let o = InstallOpts { version: Some("27".into()), allow_unverified: true, speech_packs: true, no_speech_pack: true, remove_previous: None, dry_run: false };
+        let o = InstallOpts { version: Some("27".into()), speech_packs: true, no_speech_pack: true, remove_previous: None, dry_run: false };
         install_stream_with(&f.bin, "premiere", "download", "/p", None, &o, &mut |_| {}).unwrap();
         assert_eq!(argv(&f), ["--json", "install", "premiere", "--method", "download", "--prefix", "/p",
                               "--version", "27", "--allow-unverified", "--speech-packs"],
                    "all languages win: Mud Hut refuses the two flags together");
         let o = InstallOpts { no_speech_pack: true, ..Default::default() };
         install_stream_with(&f.bin, "premiere", "download", "/p", None, &o, &mut |_| {}).unwrap();
-        assert_eq!(argv(&f)[7..], ["--no-speech-pack"]);
+        assert_eq!(argv(&f)[7..], ["--allow-unverified", "--no-speech-pack"]);
         install_stream_with(&f.bin, "premiere", "download", "/p", None, &InstallOpts::default(), &mut |_| {}).unwrap();
-        assert_eq!(argv(&f), ["--json", "install", "premiere", "--method", "download", "--prefix", "/p"],
+        assert_eq!(argv(&f), ["--json", "install", "premiere", "--method", "download", "--prefix", "/p", "--allow-unverified"],
                    "speech packs are off unless asked for");
     }
 
@@ -1104,7 +1099,7 @@ pub(crate) mod tests {
         let f = fake_install_remove(INSTALLED,
             r#"echo '{"event":"result","ok":true,"app":"premiere","removed":[{"version":"26.3.0.12","year":"2026","removed":true}]}'"#);
         let r = install_stream_with(&f.bin, "premiere", "download", "/p", None, &yearly("26.3.0.12", false), &mut |_| {}).unwrap();
-        assert_eq!(calls(&f), ["--json install premiere --method download --prefix /p --version 27",
+        assert_eq!(calls(&f), ["--json install premiere --method download --prefix /p --version 27 --allow-unverified",
                                "--json remove premiere --prefix /p --version 26.3.0.12"]);
         assert_eq!(r["version"], "27.0.0.40", "the answer is still the install's");
         assert_eq!(r["removed_previous"], serde_json::json!([{"version": "26.3.0.12", "removed": true}]));
@@ -1172,8 +1167,7 @@ pub(crate) mod tests {
         let bin = std::env::var("COLLIDER_REAL_MUDHUT_WRAPPER").expect("COLLIDER_REAL_MUDHUT_WRAPPER");
         let prefix = std::env::temp_dir().join("collider-real-mudhut-dry-run-prefix");
         let prefix = prefix.to_string_lossy();
-        // Audition 25 is not verified (DRAFT list): with the user's confirmation it resolves.
-        let o = InstallOpts { version: Some("25".into()), allow_unverified: true, speech_packs: false, no_speech_pack: false, remove_previous: None, dry_run: false };
+        let o = InstallOpts { version: Some("25".into()), speech_packs: false, no_speech_pack: false, remove_previous: None, dry_run: false };
         let mut seen = Vec::new();
         let r = install_stream_with(&bin, "audition", "download", &prefix, None, &o, &mut |v| seen.push(v))
             .expect("the real Mud Hut must accept Collider's argv");
@@ -1182,11 +1176,6 @@ pub(crate) mod tests {
         assert_eq!(r["dry_run"], true);
         assert!(r["product_version"].as_str().unwrap().starts_with("25."), "{r}");
         assert!(!std::path::Path::new(prefix.as_ref()).exists(), "a dry run must not create the prefix");
-        // Without the confirmation Mud Hut refuses, and Collider reports its sentence.
-        let o = InstallOpts { allow_unverified: false, ..o };
-        let e = install_stream_with(&bin, "audition", "download", &prefix, None, &o, &mut |_| {}).unwrap_err();
-        println!("without --allow-unverified: {e}");
-        assert!(e.to_string().contains("is not yet tested by Neutron"), "{e}");
     }
 
     fn run_remove(f: &Fake, version: Option<&str>, dry_run: bool) -> (anyhow::Result<Value>, Vec<Value>) {

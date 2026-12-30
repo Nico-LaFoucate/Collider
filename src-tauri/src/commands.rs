@@ -673,8 +673,7 @@ pub async fn check_adobe_updates(
 /// with the terminal `result` object (with `exit` added if Mud Hut exited non-zero after it), or
 /// rejects with the error message.
 ///
-/// `version` installs a specific yearly version (`--version MAJOR`), `allow_unverified` follows the
-/// user's confirmation of a yearly version Neutron has not verified, `speech_packs` adds Premiere
+/// `version` installs a specific yearly version (`--version MAJOR`), `speech_packs` adds Premiere
 /// Pro's speech-to-text languages, `remove_previous` names the one older version to remove after
 /// the new one installs. All are the user's choices in the dialog; absent means off.
 // One argument per field the page sends: a Tauri command's parameters ARE its IPC shape.
@@ -686,7 +685,6 @@ pub async fn install_app(
     prefix: String,
     source: Option<String>,
     version: Option<String>,
-    allow_unverified: Option<bool>,
     speech_packs: Option<bool>,
     no_speech_pack: Option<bool>,
     remove_previous: Option<String>,
@@ -695,7 +693,6 @@ pub async fn install_app(
 ) -> Result<Value, String> {
     let opts = crate::mudhut::InstallOpts {
         version,
-        allow_unverified: allow_unverified.unwrap_or(false),
         speech_packs: speech_packs.unwrap_or(false),
         no_speech_pack: no_speech_pack.unwrap_or(false),
         remove_previous,
@@ -772,18 +769,17 @@ pub async fn speech_packs(
 /// when Mud Hut could not be run or said nothing at all.
 ///
 /// `apps` are the ones the user confirmed (never `--all`); `to` is the exact build they chose (one
-/// app); `allow_unverified` follows their "Update anyway"; `no_snapshot` follows the Preferences
+/// app); `no_snapshot` follows the Preferences
 /// backup setting.
 #[tauri::command]
 pub async fn update_adobe_apps(
     prefix: String,
     apps: Vec<String>,
     to: Option<String>,
-    allow_unverified: bool,
     no_snapshot: bool,
     on_event: tauri::ipc::Channel<Value>,
 ) -> Result<Value, String> {
-    let opts = crate::mudhut::UpdateOpts { to, allow_unverified, no_snapshot };
+    let opts = crate::mudhut::UpdateOpts { to, no_snapshot };
     tauri::async_runtime::spawn_blocking(move || {
         crate::mudhut::update_stream(&prefix, &apps, &opts, |ev| {
             let _ = on_event.send(ev);

@@ -163,30 +163,41 @@ export function waitSentence(act, pstate, t = defaultTranslate) {
   return t("Wait for the {name} {what} to finish.", { name: activeName(act, pstate), what });
 }
 
-/** A verified point update Mud Hut says can run now. */
-export function hasVerifiedUpdate(row) {
-  const u = row?.update;
-  return !!u && u.verified === true && u.can_update !== false;
+/** One prefix of `mudhut check-updates`, with Adobe's newest build as every app's update. A Mud Hut up to 0.3.16 names the
+ *  newest one Neutron had tested there and puts the newer one beside it (`newer_unverified`); a later one has only the
+ *  newest. `exact`: an old Mud Hut left to itself would take the other build, so the run must name this one. */
+export function newestBuilds(pstate) {
+  if (!Array.isArray(pstate?.apps)) return pstate;
+  return { ...pstate, apps: pstate.apps.map((row) => {
+    const n = row?.newer_unverified;
+    if (!n?.to || !row.update || n.to === row.update.to) return row;
+    // Mud Hut sized only the other build.
+    return { ...row, newer_unverified: null, update: { ...row.update, ...n, download_bytes: null, changed_bytes: null, exact: true } };
+  }) };
 }
 
-/** The point updates of one prefix: `include`, the verified ones that can run now, and `exclude`, the rest with why
- *  (`unverified`, or Mud Hut's reason it is blocked). New yearly versions are in neither. */
+/** An update Mud Hut says can run now. */
+export const canUpdate = (row) => !!row?.update && row.update.can_update !== false;
+
+/** The updates of one prefix: `include`, the ones that can run now, and `exclude`, the rest with Mud Hut's reason (`why`).
+ *  New yearly versions are in neither. */
 export function updateAllPlan(apps) {
-  const include = [], exclude = [];
-  for (const row of apps ?? []) {
-    const u = row.update;
-    if (!u) continue;
-    if (u.can_update === false) exclude.push({ row, why: u.blocked_reason ?? null });
-    else if (u.verified !== true) exclude.push({ row, why: null, unverified: true });
-    else include.push(row);
-  }
-  return { include, exclude };
+  const rows = (apps ?? []).filter((r) => r.update);
+  return { include: rows.filter(canUpdate),
+           exclude: rows.filter((r) => !canUpdate(r)).map((row) => ({ row, why: row.update.blocked_reason ?? null })) };
 }
 
-/** The rows the "Update apps" dialog offers: verified updates first, then the ones Neutron has not verified. */
-export function updateChoices(apps) {
-  const { include, exclude } = updateAllPlan(apps);
-  return [...include, ...exclude.filter((e) => e.unverified).map((e) => e.row)];
+/** The newer versions of a row that have a known problem on Neutron, so they cannot be installed: one sentence each. */
+export const blockedLines = (row, t = defaultTranslate) => (row?.blocked ?? []).map((b) =>
+  t("{name} {v} has a known problem on Neutron and can't be installed: {reason}", { name: row.name, v: b.year ?? b.label ?? b.to, reason: b.reason ?? "" }));
+
+/** The installed version itself has such a problem: { text, command (the way back, or null) }, else null. */
+export function installedProblem(row, prefix, t = defaultTranslate) {
+  const i = row?.installed;
+  if (!i?.blocked_reason) return null;
+  const text = t("{name} {v} has a known problem on Neutron: {reason}", { name: row.name, v: installedLabel(row), reason: i.blocked_reason });
+  return { text: i.rollback ? `${text} ${t("To go back to the version before, run this in a terminal:")}` : text,
+           command: i.rollback ? `mudhut rollback --prefix '${prefix}' --app ${row.id}` : null };
 }
 
 // --- outcomes --------------------------------------------------------------------------------
@@ -448,11 +459,8 @@ export function cardView({ row, id, name, pstate, job, outcome, appRunning = fal
   const u = row?.update;
   const nm = row?.new_major;
   if (u) {
-    view.pills.push(u.verified === true
-      ? { text: t("Update {a} → {b}", { a: installedLabel(row), b: targetLabel(u) }), cls: "warn",
-          short: `${installedLabel(row)} → ${targetLabel(u)}` }   // the list view, where it stands beside Update
-      : { text: t("{v} available · not yet tested", { v: targetLabel(u) }), cls: "",
-          title: t("Not yet tested by Neutron. There may be issues we are currently unaware of. You can still update to it.") });
+    view.pills.push({ text: t("Update {a} → {b}", { a: installedLabel(row), b: targetLabel(u) }), cls: "warn",
+                      short: `${installedLabel(row)} → ${targetLabel(u)}` });   // the list view, where it stands beside Update
   }
   if (nm) {
     view.pills.push({ text: t("{v} version available", { v: nm.label ?? nm.year }), cls: "",
@@ -462,8 +470,7 @@ export function cardView({ row, id, name, pstate, job, outcome, appRunning = fal
   if (o?.state === "incomplete") {
     view.button = { label: t("Finish update"), action: "finish" };
   } else if (u) {
-    view.button = { label: isFailure(o) ? t("Try again") : u.verified === true ? t("Update") : t("Update…"),
-                    action: u.verified === true ? "update" : "unverified" };
+    view.button = { label: isFailure(o) ? t("Try again") : t("Update"), action: "update" };
   } else if (nm) {
     view.button = { label: t("Install {v}…", { v: nm.label ?? nm.year }), action: "yearly" };
   }
@@ -471,7 +478,7 @@ export function cardView({ row, id, name, pstate, job, outcome, appRunning = fal
   if (view.button) {
     const reason = act ? waitSentence(act, pstate, t)   // one Mud Hut job per prefix, downloading or not
       : neutronBusy ? t("Wait for the Neutron update to finish.")
-      : (view.button.action === "update" || view.button.action === "unverified") && u?.can_update === false
+      : view.button.action === "update" && u?.can_update === false
         ? (u.blocked_reason ?? t("Mud Hut can't update it right now."))
       : null;
     view.button.disabled = !!reason;
@@ -505,12 +512,6 @@ export function prefixSummary({ pstate, job, outcomes = {}, outcomeOf = (r) => o
              action: { kind: "update", id: r.id } };
   }
   if (include.length > 1) return { dot: "warn", text: t("{n} updates available", { n: include.length }), action: { kind: "all" } };
-  const unverified = exclude.filter((e) => e.unverified).length;
-  if (unverified) {
-    return { dot: "", text: unverified === 1 ? t("1 update not yet tested by Neutron")
-                                             : t("{n} updates not yet tested by Neutron", { n: unverified }),
-             action: { kind: "view" } };
-  }
   const majors = apps.filter((r) => r.new_major);
   if (majors.length) {
     return { dot: "", text: majors.length === 1
@@ -524,7 +525,7 @@ export function prefixSummary({ pstate, job, outcomes = {}, outcomeOf = (r) => o
 /** Mud Hut's sentence for a prefix it could not check (`error`; `message` accepted too). */
 export const prefixError = (pstate, t = defaultTranslate) => pstate?.error ?? pstate?.message ?? t("Couldn't check this prefix.");
 
-/** How many verified point updates are ready across the given prefix objects (the nav count). */
+/** How many updates are ready across the given prefix objects (the nav count). */
 export function readyCount(prefixStates) {
   let n = 0;
   for (const p of Object.values(prefixStates ?? {})) n += updateAllPlan(p?.apps).include.length;
@@ -546,22 +547,19 @@ function workLine(prefixName, all, t = defaultTranslate) {
 }
 const capital = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
-/** The dialog's rows by app: [{id, name, rows, untested}]. `mudhut update` takes an app's id and updates every installed
+/** The dialog's rows by app: [{id, name, rows}]. `mudhut update` takes an app's id and updates every installed
  *  year of it that has an update, so two years of one app are one choice. */
 function appGroups(rows) {
   const out = new Map();
   for (const r of rows ?? []) {
-    if (!out.has(r.id)) out.set(r.id, { id: r.id, name: r.name, rows: [], untested: false });
-    const a = out.get(r.id);
-    a.rows.push(r);
-    if (r.update?.verified !== true) a.untested = true;
+    if (!out.has(r.id)) out.set(r.id, { id: r.id, name: r.name, rows: [] });
+    out.get(r.id).rows.push(r);
   }
   return [...out.values()];
 }
-/** The key of an app's check box in the dialog's choices. Until the user touches it, it is checked when Neutron has
- *  verified the update, as waiting is the advice for the others. */
+/** The key of an app's check box in the dialog's choices. Until the user touches it, it is checked. */
 export const pickKey = (id) => `app:${id}`;
-const pickedApps = (req, choices) => appGroups(req.rows).filter((a) => choices[pickKey(a.id)] ?? !a.untested);
+const pickedApps = (req, choices) => appGroups(req.rows).filter((a) => choices[pickKey(a.id)] ?? true);
 /** The names of apps Mud Hut ties together (`related`) when some of them are chosen and others that have an update here
  *  are not; else null. */
 function linkedLeftOut(rows, chosen) {
@@ -598,10 +596,8 @@ export const speechFlags = ({ english = true, all = false }) => ({ speechPacks: 
 
 /**
  * The text of the one update dialog, for each request:
- *   { kind: "update", row, related: [rows] }  one app, a verified point update
- *   { kind: "all", rows, excluded }           the prefix's point updates (updateChoices), each app with a check box;
- *                                             excluded: updateAllPlan's, of which the blocked ones are named
- *   { kind: "unverified", row, target }       a build Neutron has not verified ("Update anyway")
+ *   { kind: "update", row, related: [rows] }  one app's update
+ *   { kind: "all", rows, excluded }           the prefix's updates, each app with a check box; rows and excluded: updateAllPlan's
  *   { kind: "yearly", row }                   a new yearly version, installed next to this one
  *   { kind: "finish", row }                   run an update that stopped partway again
  * ctx = { prefixName, snapshot (the backup setting), appsRunning (fresh from Mud Hut), speech (Mud Hut has `speech-packs`) }.
@@ -625,6 +621,7 @@ export function dialogModel(req, { prefixName, snapshot = true, appsRunning = []
     const size = upToSize(u?.download_bytes, t);
     m.title = t("Update {name}?", { name });
     m.lines.push(t("{name} {a} → {b}, downloaded from Adobe{s}.", { name, a: installedLabel(row), b: targetLabel(u), s: size ? t(" ({s})", { s: size }) : "" }));
+    m.lines.push(...blockedLines({ ...row, blocked: (row.blocked ?? []).filter((b) => !b.year) }, t));
     if (u?.adopt === true) m.lines.push(t(ADOPT_LINE));
     m.lines.push(workLine(prefixName, false, t));
     m.lines.push(snapshotLine(snapshot, t));
@@ -641,7 +638,7 @@ export function dialogModel(req, { prefixName, snapshot = true, appsRunning = []
     const total = sizes.every((b) => typeof b === "number" && b > 0) ? upToSize(sizes.reduce((a, b) => a + b, 0), t) : null;
     m.title = t("Update apps in “{prefix}”?", { prefix: prefixName });
     m.picks = appGroups(req.rows).map((a) => ({
-      key: pickKey(a.id), checked: chosen.some((c) => c.id === a.id), untested: a.untested,
+      key: pickKey(a.id), checked: chosen.some((c) => c.id === a.id),
       label: `${a.name} ${a.rows.map((r) => `${installedLabel(r)} → ${targetLabel(r.update)}`).join(", ")}`,
     }));
     if (!chosen.length) m.lines.push(t("Choose at least one app."));
@@ -652,29 +649,12 @@ export function dialogModel(req, { prefixName, snapshot = true, appsRunning = []
     if (apart) m.lines.push(t("{apps} can share projects through Dynamic Link, so it's best to update them together.", { apps: joinNames(apart, t) }));
     m.lines.push(workLine(prefixName, true, t));
     m.lines.push(snapshotLine(snapshot, t));
-    for (const e of (req.excluded ?? []).filter((x) => !x.unverified)) {
+    for (const e of req.excluded ?? []) {
       m.lines.push(t("Not included: {name}.", { name: e.row.name }) + (e.why ? ` ${e.why}` : ""));
     }
     m.canConfirm = chosen.length > 0;
     m.confirm = !chosen.length ? t("Update") : chosen.length === m.picks.length ? t("Update all")
       : chosen.length === 1 ? t("Update {name}", { name: chosen[0].name }) : t("Update {n} apps", { n: chosen.length });
-  } else if (req.kind === "unverified") {
-    const target = req.target;
-    // Mud Hut sizes only its recommended target (`update`); a newer build gets no figure.
-    const size = target === row.update ? upToSize(row.update?.download_bytes, t) : null;
-    m.title = t("{name} {v} is not yet tested by Neutron.", { name, v: targetLabel(target) });
-    m.lines.push(t("There may be issues we are currently unaware of."));
-    if (row.update?.verified === true && row.update.to !== target.to) {
-      m.lines.push(t("{name} {v} is tested by Neutron, if you'd rather update to that.", { name, v: targetLabel(row.update) }));
-    } else {
-      m.lines.push(t("Once Neutron has tested it, it shows here as a normal update."));
-    }
-    m.lines.push(t("{name} {a} → {b}, downloaded from Adobe{s}.", { name, a: installedLabel(row), b: targetLabel(target), s: size ? t(" ({s})", { s: size }) : "" }));
-    if (row.update?.adopt === true) m.lines.push(t(ADOPT_LINE));
-    m.lines.push(workLine(prefixName, false, t));
-    m.lines.push(snapshotLine(snapshot, t));
-    m.confirm = t("Update anyway");
-    m.cancel = t("Wait");
   } else if (req.kind === "yearly") {
     const nm = row.new_major;
     const year = nm.label ?? String(nm.year);
@@ -688,9 +668,6 @@ export function dialogModel(req, { prefixName, snapshot = true, appsRunning = []
       m.options.push({ key: "removePrevious", label: t("Remove {name} {have} after {year} installs", { name, have, year }), value: false });
     }
     m.lines.push(t("Projects saved in {name} {year} might not open in {have}.", { name, year, have }));
-    if (nm.verified !== true) {
-      m.lines.push(t("{name} {v} is not yet tested by Neutron. There may be issues we are currently unaware of.", { name, v: year }));
-    }
     m.lines.push(workLine(prefixName, false, t));
     if (englishComesWith(row.id, speech)) {
       // All languages include it: then it shows checked and cannot be changed.
@@ -714,16 +691,17 @@ export function dialogModel(req, { prefixName, snapshot = true, appsRunning = []
 
 /** What to run when the user confirms the dialog. `choices` = { optionKey: bool }; `installed` = Mud
  *  Hut's rows for the prefix, to tell another installed year of an app from the one confirmed.
- *  -> { op: "update", apps, to, allowUnverified, runs? } | { op: "install", app, version, removePrevious: "26.3.0.12" | null, speechPacks, noSpeechPack } */
+ *  -> { op: "update", apps, to, runs? } | { op: "install", app, version, removePrevious: "26.3.0.12" | null, speechPacks, noSpeechPack } */
 export function dialogAction(req, choices = {}, installed = []) {
   const row = req.row;
   // `mudhut update APP` updates every installed year of the app, and `--to` (which picks one) names one
   // app's build. So when an app has a year the user did not confirm, `runs` has one entry per
-  // confirmed install, each with its build; otherwise one run takes them all.
+  // confirmed install, each with its build; otherwise one run takes them all. The same when an old Mud Hut
+  // would take another build than the one shown (`exact`).
   const otherYear = (rows) => rows.some((r) => installed.filter((x) => x?.id === r.id).length > rows.filter((x) => x.id === r.id).length);
   const update = (rows) => ({
-    op: "update", apps: [...new Set(rows.map((r) => r.id))], to: rows.length === 1 ? rows[0].update?.to ?? null : null, allowUnverified: false,
-    ...(rows.length > 1 && otherYear(rows) ? { runs: rows.map((r) => ({ app: r.id, to: r.update?.to ?? null })) } : {}),
+    op: "update", apps: [...new Set(rows.map((r) => r.id))], to: rows.length === 1 ? rows[0].update?.to ?? null : null,
+    ...(rows.length > 1 && (otherYear(rows) || rows.some((r) => r.update?.exact)) ? { runs: rows.map((r) => ({ app: r.id, to: r.update?.to ?? null })) } : {}),
   });
   if (req.kind === "update") {
     return update([row, ...(req.related ?? []).filter((r) => choices[`also:${r.id}`])]);
@@ -731,26 +709,19 @@ export function dialogAction(req, choices = {}, installed = []) {
   if (req.kind === "all") {
     const chosen = pickedApps(req, choices);
     if (!chosen.length) return null;
-    // As above: `--to` only when the run is one install of one app, or in `runs`. Without it `mudhut update` takes an
-    // app's verified build when there is one, also with --allow-unverified, so a mixed choice gets the builds the
-    // dialog named.
-    return { ...update(chosen.flatMap((a) => a.rows)), allowUnverified: chosen.some((a) => a.untested) };
+    return update(chosen.flatMap((a) => a.rows));
   }
-  if (req.kind === "unverified") return { op: "update", apps: [row.id], to: req.target?.to ?? null, allowUnverified: true };
   if (req.kind === "finish") {
     // With no newer build listed, its own version still names the year to finish.
-    return { op: "update", apps: [row.id], to: otherYear([row]) ? row.update?.to ?? row.installed?.version ?? null : null, allowUnverified: false };
+    return { op: "update", apps: [row.id], to: otherYear([row]) || row.update?.exact ? row.update?.to ?? row.installed?.version ?? null : null };
   }
   if (req.kind === "yearly") {
     const nm = row.new_major;
     // `--version` takes the MAJOR number (Photoshop 2027 is 28), never the year: Mud Hut's own
     // `major`, else the leading number of the build it named.
     const major = nm?.major ?? majorOf(nm?.to);
-    // The dialog tells the user when the version is not verified; confirming it is the "one
-    // confirmation" (DECISIONS C70), so it passes --allow-unverified, and Mud Hut installs the
-    // newest build of that version, the one the dialog named.
     return { op: "install", app: row.id, version: major === null || major === undefined ? null : String(major),
-             label: `${row.name} ${nm?.label ?? nm?.year}`, allowUnverified: nm?.verified !== true,
+             label: `${row.name} ${nm?.label ?? nm?.year}`,
              // The version the option named, so an even older one the user keeps is left alone.
              removePrevious: choices.removePrevious ? row.installed?.version ?? String(row.installed?.year) : null,
              // Without the English option (an older Mud Hut, another app) nothing is left out.

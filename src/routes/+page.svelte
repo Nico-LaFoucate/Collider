@@ -11,7 +11,7 @@
   import LogHost from "$lib/LogHost.svelte";
   import PrefixSwitcher from "$lib/PrefixSwitcher.svelte";
   import { shortPath } from "$lib/prefix-path.js";
-  import { versionChoice, untestedOnlyChoice, englishOption, mudHutTarget, newPrefixPath, UNTESTED_HELP } from "$lib/install-choice.js";
+  import { versionChoice, englishOption, mudHutTarget, newPrefixPath } from "$lib/install-choice.js";
   import { updateSummary, shouldUpdateAgain, uninstallSummary } from "$lib/neutron-logic.js";
   import UpdateDialog from "$lib/UpdateDialog.svelte";
   import RemoveDialog from "$lib/RemoveDialog.svelte";
@@ -23,7 +23,7 @@
   import { upd, startUpdateChecks, stopUpdateChecks, setUpdateHooks, check, checkNow,
            runUpdate, runYearlyInstall, runWizardInstall, targetLabels, anyJob, outcomeFor, checkSpeechSupport, ukey } from "$lib/updates.svelte.js";
   import { plug } from "$lib/plugin-job.svelte.js";
-  import { updateAllPlan, updateChoices, hasVerifiedUpdate, prefixSummary, readyCount, activeUpdate, waitSentence,
+  import { updateAllPlan, canUpdate, blockedLines, installedProblem, prefixSummary, readyCount, activeUpdate, waitSentence,
            cardView, joinNames, installedLabel, targetLabel, upToSize, downloadDetail, prefixError,
            SPEECH_APPS, SPEECH_LABEL, SPEECH_HELP, SPEECH_ENGLISH_HELP, speechEnglishLabel, speechFlags, speechReason, progressNote, installNote,
            nextProgress, stageLabel, rowKey } from "$lib/updates-logic.js";
@@ -294,29 +294,24 @@
 
   // The Speech to Text languages are a choice, so Premiere Pro and Media Encoder stop at a confirm step first: English comes
   // with Premiere Pro unless it is unchecked, all 16 are off by default.
-  // A download install also offers a choice of version when Adobe has a newer build than the newest
-  // one Neutron has tested (his call, 2026-10-24): the tested one is the default, the newer one is
-  // the user's informed choice. Mud Hut's plan (a dry run, nothing downloaded) says which applies.
+  // A download install also offers a choice of version when Adobe has more than one: the newest is preselected, and one with
+  // a known problem is shown with its reason. Mud Hut's plan (a dry run, nothing downloaded) says which there are.
   let mhConfirm = $state(null);      // the catalog app awaiting a choice, with `choice` (install-choice.js)
   let mhSpeech = $state(false);      // all 16 languages
   let mhEnglish = $state(true);      // the English pack Premiere Pro comes with
-  let mhVersion = $state("tested");  // "tested" | "newest"
+  let mhVersion = $state("");        // a row's `value` of install-choice.js: "" = the newest
   let mhPlanning = $state(null);     // the app whose plan is being fetched
   async function pickInstall(app) {
     if (mhMethod !== "download") { startInstall(app); return; }
     mhPlanning = app;
     let choice = null;
-    let refusal = null;   // Mud Hut's error event, if the plan fails
     let plan = null;
     try {
-      plan = await installApp({ app: app.id, method: "download", prefix: mhTarget, dryRun: true,
-                                onEvent: (ev) => { if (ev.event === "error") refusal = ev; } });
+      plan = await installApp({ app: app.id, method: "download", prefix: mhTarget, dryRun: true });
       choice = versionChoice(plan);
     } catch {
-      // Only Mud Hut's "nothing tested is offered" changes the flow. Any other failure (an older
-      // Mud Hut without the plan's fields, a network hiccup) installs as before; the install
-      // itself reports a real problem in Mud Hut's words.
-      choice = untestedOnlyChoice(refusal);
+      // An older Mud Hut without the plan, or a network hiccup: it installs as before, and the install itself reports a
+      // real problem in Mud Hut's words.
     }
     if (mhPlanning !== app) return;        // the user left the screen meanwhile
     mhPlanning = null;
@@ -324,11 +319,11 @@
       mhConfirm = { ...app, choice, english: englishOption(plan, app.id, upd.speech) };
       mhSpeech = false;
       mhEnglish = true;
-      mhVersion = choice?.tested ? "tested" : "newest";
+      mhVersion = choice?.value ?? "";
     } else startInstall(app);
   }
 
-  async function startInstall(app, { speechPacks = false, noSpeechPack = false, allowUnverified = false } = {}) {
+  async function startInstall(app, { speechPacks = false, noSpeechPack = false, version = null } = {}) {
     if (mhInstall.phase === "installing") return;
     mhConfirm = null;
     const method = mhMethod;
@@ -341,7 +336,7 @@
       const target = await installTarget(mhTarget);
       mhInstall.prefix = target;
       const r = await runWizardInstall({
-        app: app.id, name: app.name, method, prefix: target, source, speechPacks, noSpeechPack, allowUnverified,
+        app: app.id, name: app.name, method, prefix: target, source, version, speechPacks, noSpeechPack,
         onEvent: (ev) => {
           if (ev.event === "progress") {
             Object.assign(mhInstall, nextProgress(mhInstall, ev));
@@ -615,22 +610,18 @@
   const neutronBusy = $derived(nrun.phase === "running");
 
   /** Open the dialog for `action` on `row` in prefix `p`:
-   *  update | unverified | unverified-newer | yearly | finish | all. */
+   *  update | yearly | finish | all. */
   function openUpdate(p, action, row = null) {
     const apps = upd.prefixes[p]?.apps ?? [];
     if (action !== "all" && !row) return;   // Mud Hut no longer reports that app here
     if (action === "all") {
-      const rows = updateChoices(apps);
-      if (!rows.length) return;
-      udReq = { kind: "all", prefix: p, rows, excluded: updateAllPlan(apps).exclude };
+      const { include, exclude } = updateAllPlan(apps);
+      if (!include.length) return;
+      udReq = { kind: "all", prefix: p, rows: include, excluded: exclude };
     } else if (action === "update") {
       const related = (row.related ?? []).map((id) => apps.find((a) => a.id === id))
-        .filter((r) => r && hasVerifiedUpdate(r));
+        .filter(canUpdate);
       udReq = { kind: "update", prefix: p, row, related };
-    } else if (action === "unverified") {
-      udReq = { kind: "unverified", prefix: p, row, target: row.update?.verified === true ? row.newer_unverified : row.update };
-    } else if (action === "unverified-newer") {
-      udReq = { kind: "unverified", prefix: p, row, target: row.newer_unverified };
     } else if (action === "yearly" || action === "finish") {
       udReq = { kind: action, prefix: p, row };
     }
@@ -642,22 +633,21 @@
     if (!req || !a) return;
     if (a.op === "install") {
       runYearlyInstall({ prefix: req.prefix, app: a.app, name: req.row.name, version: a.version, label: a.label,
-                         allowUnverified: a.allowUnverified, removePrevious: a.removePrevious,
-                         speechPacks: a.speechPacks });
+                         removePrevious: a.removePrevious, speechPacks: a.speechPacks, noSpeechPack: a.noSpeechPack });
       return;
     }
     const rows = req.kind === "all" ? req.rows.filter((r) => a.apps.includes(r.id))
       : [req.row, ...(req.related ?? []).filter((r) => a.apps.includes(r.id))];
-    runUpdate({ prefix: req.prefix, apps: a.apps, to: a.to, runs: a.runs, allowUnverified: a.allowUnverified,
+    runUpdate({ prefix: req.prefix, apps: a.apps, to: a.to, runs: a.runs,
                 noSnapshot: settings.adobe_update_snapshot === false,
-                labels: targetLabels(rows, req.kind === "unverified" ? req.target : null) });
+                labels: targetLabels(rows) });
   }
 
-  // The Apps header's "Update apps": the selected prefix's point updates, when there are two or more
+  // The Apps header's "Update apps": the selected prefix's updates, when there are two or more
   // (one is the card's own button) and nothing already holds the prefix.
-  const updatable = $derived(prefix ? updateChoices(upd.prefixes[prefix]?.apps) : []);
+  const updatable = $derived(prefix ? updateAllPlan(upd.prefixes[prefix]?.apps).include : []);
   const prefixActive = (p) => activeUpdate(upd.jobs[p], upd.prefixes[p]);
-  // The nav count: verified point updates ready across every registered prefix.
+  // The nav count: updates ready across every registered prefix.
   const readyN = $derived(upd.supported ? readyCount(upd.prefixes) : 0);
   // Mud Hut's own per-prefix sentence on the Prefixes tab.
   const summaryFor = (p) => prefixSummary({
@@ -690,21 +680,16 @@
   // One app's line in Mud Hut's Updates view (Mud Hut's facts, in words).
   function rowStatus(row) {
     const u = row.update;
-    if (u && u.verified === true) {
+    if (u) {
       const size = upToSize(u.download_bytes, $tr);   // an upper bound (see upToSize)
       return $tr("Update to {v}{size}", { v: targetLabel(u), size: size ? ` · ${size}` : "" });
     }
-    if (u) return $tr("{v} is available · not yet tested by Neutron", { v: targetLabel(u) });
     return $tr("Up to date");
   }
-  // What else a row offers besides its main button: a newer build Neutron has not verified, and a
-  // new yearly version.
+  // What else a row offers besides its main button: a new yearly version, and
+  // the versions that cannot be installed.
   function rowExtras(row) {
     const out = [];
-    if (row.newer_unverified && row.update?.to !== row.newer_unverified.to) {
-      out.push({ text: $tr("Also available: {v}, not yet tested by Neutron", { v: targetLabel(row.newer_unverified) }),
-                 label: $tr("Update to {v}…", { v: targetLabel(row.newer_unverified) }), action: "unverified-newer" });
-    }
     const year = row.new_major ? (row.new_major.label ?? row.new_major.year) : null;
     if (row.new_major && row.update) {
       out.push({ text: $tr("{name} {v} is available, a new yearly version", { name: row.name, v: year }),
@@ -713,6 +698,7 @@
       out.push({ text: $tr("{name} {v} is available, a new yearly version", { name: row.name, v: year }),
                  label: null, action: null });
     }
+    for (const text of blockedLines(row, $tr)) out.push({ text, label: null, action: null });
     return out;
   }
   const lockFor = (p) => {
@@ -1560,7 +1546,7 @@
               {#each prefixes.filter((x) => x.valid) as p (p.path)}
                 {@const ps = upd.prefixes[p.path]}
                 {@const act = prefixActive(p.path)}
-                {@const choices = updateChoices(ps?.apps)}
+                {@const choices = updateAllPlan(ps?.apps).include}
                 {@const lock = lockFor(p.path)}
                 <div class="updv-prefix">
                   <div class="updv-pname">{p.name} <span class="updv-ppath">{p.path}</span></div>
@@ -1578,6 +1564,7 @@
                     {#each ps.apps ?? [] as row (rowKey(row))}
                       {@const cv = cardView({ row, id: row.id, name: row.name, pstate: ps, job: upd.jobs[p.path],
                                                outcome: outcomeFor(p.path, row.id, row), neutronBusy }, $tr)}
+                      {@const problem = installedProblem(row, p.path, $tr)}
                       <div class="updv-row">
                         <div class="updv-main">
                           <div class="updv-name">{row.name} <span class="updv-ver">{installedLabel(row)}</span>
@@ -1598,6 +1585,7 @@
                             <div class="updv-note">{cv.button.reason}</div>
                           {/if}
                           {#if cv.note}<div class="updv-note {cv.noteCls}">{cv.note}</div>{/if}
+                          {#if problem}<div class="updv-note warn">{problem.text}{#if problem.command}<br /><span class="sel">{problem.command}</span>{/if}</div>{/if}
                           {#if cv.log}<div class="updv-note">{$tr('Log:')} <span class="sel">{cv.log}</span></div>{/if}
                           {#if !cv.progress}<SpeechNote prefix={p.path} id={row.id} {row} />{/if}
                         </div>
@@ -1704,20 +1692,14 @@
             <div class="signin-card">
               <div class="signin-h">{$tr("Install {name}", { name: mhConfirm.name })}</div>
               {#if mhConfirm.choice}
-                {#if mhConfirm.choice.tested}
-                  <label class="speech-opt">
-                    <input type="radio" bind:group={mhVersion} value="tested" />
-                    <span>{$tr("Version {v}", { v: mhConfirm.choice.tested.label })}
-                      <span class="speech-help">{$tr('Tested by Neutron. Recommended.')}</span>
+                {#each mhConfirm.choice.rows as v, i}
+                  <label class="speech-opt" class:off={v.reason}>
+                    <input type="radio" bind:group={mhVersion} value={v.value} disabled={!!v.reason} />
+                    <span>{$tr("Version {v}", { v: v.label })}{#if v.value === "" && i === 0}{" "}<span class="speech-help inline">{$tr('Newest')}</span>{/if}
+                      {#if v.reason}<span class="speech-help warn">{$tr("Can't be installed. It has a known problem on Neutron: {reason}", { reason: v.reason })}</span>{/if}
                     </span>
                   </label>
-                {/if}
-                <label class="speech-opt">
-                  <input type="radio" bind:group={mhVersion} value="newest" />
-                  <span>{mhConfirm.choice.newest.label ? $tr("Version {v}", { v: mhConfirm.choice.newest.label }) : $tr("Adobe's newest version")}
-                    <span class="speech-help">{$tr(UNTESTED_HELP)}</span>
-                  </span>
-                </label>
+                {/each}
               {/if}
               {#if mhConfirm.english}
                 <label class="speech-opt">
@@ -1739,7 +1721,7 @@
                   </span>
                 </label>
               {/if}
-              <button class="primary" onclick={() => startInstall(mhConfirm, { ...speechFlags({ english: !mhConfirm.english || mhEnglish, all: mhSpeech }), allowUnverified: mhVersion === "newest" })}>{$tr('Install')}</button>
+              <button class="primary" onclick={() => startInstall(mhConfirm, { ...speechFlags({ english: !mhConfirm.english || mhEnglish, all: mhSpeech }), version: mhVersion || null })}>{$tr('Install')}</button>
               <button class="ghost" onclick={() => (mhConfirm = null)}>{$tr('Back')}</button>
             </div>
           {:else if mhMethod === "download"}
@@ -1998,7 +1980,7 @@
             {$tr('Keep a backup copy before updating (uses disk space)')}
           </label>
           <div class="pref-desc muted" style="margin:6px 0 0;">
-            {$tr('If an update fails, the backup copy is put back automatically. Neutron recommends the versions it has tested; newer ones show as “not yet tested”, and you can still update to them.')}
+            {$tr('If an update fails, the backup copy is put back automatically.')}
           </div>
         </div>
 
@@ -2453,6 +2435,8 @@
                 color: rgba(255,255,255,0.85); cursor: pointer; line-height: 1.45; }
   .speech-opt input { accent-color: #9a5cf5; margin-top: 3px; }
   .speech-help { display: block; font-size: 11.5px; color: rgba(255,255,255,0.45); }
+  .speech-help.inline { display: inline; margin-left: 6px; }
+  .speech-opt.off { color: rgba(255,255,255,0.5); cursor: default; }
   .speech-help.warn { color: #f0b84a; }
 
   /* --- modal dialogs (close guard) --------------------------------------------------- */

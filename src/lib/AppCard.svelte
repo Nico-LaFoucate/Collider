@@ -8,7 +8,7 @@
   import { logs, openLogFor } from "$lib/logs.svelte.js";
   import { logFor, showLog } from "$lib/log-sessions.js";
   import { upd, outcomeFor } from "$lib/updates.svelte.js";
-  import { cardView, pickRow } from "$lib/updates-logic.js";
+  import { cardView, pickRow, installedProblem } from "$lib/updates-logic.js";
   import { removableRow, removeVersion } from "$lib/app-remove.js";
   import { speechRow } from "$lib/speech-packs.js";
   import SpeechNote from "$lib/SpeechNote.svelte";
@@ -61,6 +61,7 @@
 
   // --- Adobe app update for this app in this prefix: Mud Hut's row, rendered (updates-logic.js).
   const urow = $derived(pickRow(upd.prefixes[prefix]?.apps, app));
+  const problem = $derived(installedProblem(urow, prefix, $tr));   // the installed version is one with a known problem
   const uv = $derived(cardView({
     row: urow, id: app.id, name: app.name, pstate: upd.prefixes[prefix], job: upd.jobs[prefix],
     outcome: outcomeFor(prefix, app.id, urow), appRunning: running || busy, neutronBusy,
@@ -300,6 +301,7 @@
     </div>
   {/if}
   {#if uv.note}<div class="card-note {uv.noteCls}">{uv.note}</div>{/if}
+  {#if problem && !uv.progress}<div class="card-note warn">{problem.text}{#if problem.command}<br /><span class="sel">{problem.command}</span>{/if}</div>{/if}
   {#if !uv.progress}<SpeechNote {prefix} id={app.id} row={urow} />{/if}
   {#if uv.log}<div class="card-log">{$tr('Log:')} <span class="sel">{uv.log}</span></div>{/if}
 

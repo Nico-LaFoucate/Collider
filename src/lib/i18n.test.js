@@ -49,7 +49,6 @@ const DYNAMIC_KEYS = [
   "Cantonese Chinese", "Chinese", "Danish", "Dutch", "English", "French", "German", "Hindi", "Italian", "Japanese", "Korean",
   "Norwegian", "Portuguese", "Russian", "Spanish", "Swedish",
   "This copy came from Windows, so Mud Hut first registers it with Adobe's installer, then updates it.",
-  "Not yet tested by Neutron. There may be issues we are currently unaware of.",
   // +page: strings selected by ternaries passed to $tr()
   "{name} needs Microsoft .NET Framework 4.8, which Windows has built in. Add it to this prefix: about 120 MB from Microsoft, a few minutes.",
   "{names} need Microsoft .NET Framework 4.8, which Windows has built in. Add it to this prefix: about 120 MB from Microsoft, a few minutes.",

@@ -11,7 +11,7 @@
   import { upd, check } from "$lib/updates.svelte.js";
   import { dialogModel, dialogAction } from "$lib/updates-logic.js";
 
-  // req = { kind, prefix, row, related, rows, excluded, target } (see dialogModel)
+  // req = { kind, prefix, row, related, rows, excluded } (see dialogModel)
   let { req, prefixName, snapshot = true, onconfirm, oncancel } = $props();
 
   let checking = $state(true);
@@ -19,10 +19,6 @@
   const appsRunning = $derived(checking ? [] : (upd.prefixes[req.prefix]?.apps_running ?? []));
   const m = $derived(dialogModel(req, { prefixName, snapshot, appsRunning, choices, speech: upd.speech }, $tr));
   const allPicked = $derived(m.picks.every((p) => p.checked));
-  // For a build Neutron has not verified, waiting is the recommended answer, so it is the button
-  // that looks like the default.
-  const waitFirst = $derived(req.kind === "unverified");
-
   async function recheck() {
     checking = true;
     try { await check([req.prefix], { offline: true, partial: true }); }
@@ -51,8 +47,7 @@
     <div class="ud-title" id="ud-title">{m.title}</div>
     {#if m.picks.length}
       <div class="ud-picks">
-        {#each m.picks as p, i (p.key)}
-          {#if p.untested && !m.picks[i - 1]?.untested}<div class="ud-group">{$tr('Not yet tested by Neutron, so there may be unknown issues.')}</div>{/if}
+        {#each m.picks as p (p.key)}
           <label class="ud-opt">
             <input type="checkbox" checked={p.checked} onchange={(e) => (choices[p.key] = e.currentTarget.checked)} />
             <span>{p.label}</span>
@@ -87,13 +82,8 @@
     {/if}
 
     <div class="ud-actions">
-      {#if waitFirst}
-        <button class="ud-primary" onclick={() => oncancel?.()}>{m.cancel}</button>
-        <button class="ud-ghost" disabled={checking || !!m.blockedBy} onclick={confirm}>{m.confirm}</button>
-      {:else}
-        <button class="ud-primary" disabled={checking || !!m.blockedBy || !m.canConfirm} onclick={confirm}>{m.confirm}</button>
-        <button class="ud-ghost" onclick={() => oncancel?.()}>{m.cancel}</button>
-      {/if}
+      <button class="ud-primary" disabled={checking || !!m.blockedBy || !m.canConfirm} onclick={confirm}>{m.confirm}</button>
+      <button class="ud-ghost" onclick={() => oncancel?.()}>{m.cancel}</button>
     </div>
   </div>
 </div>
@@ -111,7 +101,6 @@
   .ud-line { font-size: 12.5px; color: rgba(255,255,255,0.7); line-height: 1.5; }
   .ud-line.muted { color: rgba(255,255,255,0.45); }
   .ud-picks { display: flex; flex-direction: column; gap: 5px; }
-  .ud-group { font-size: 11.5px; color: rgba(255,255,255,0.45); margin-top: 5px; }
   .ud-link.ud-all { align-self: flex-start; margin: 3px 0 0; }
   .ud-opt { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; color: rgba(255,255,255,0.85);
             cursor: pointer; line-height: 1.45; margin-top: 2px; }
