@@ -292,6 +292,13 @@ export const backBlocked = (row, t = defaultTranslate) => {
   return b ? cantGoBack(b.code, b.apps, t) ?? t("It can't go back to the previous version.") : null;
 };
 
+/** The other apps offered with `row`'s update. Mud Hut names an app once per installed year, so two years name it twice;
+ *  each stands once, the one of `row`'s own year first. */
+export const relatedRows = (row, apps) => [...new Set(row?.related ?? [])].flatMap((id) => {
+  const can = (apps ?? []).filter((a) => a.id === id && canUpdate(a));
+  return can.find((a) => a.installed?.year === row.installed?.year) ?? can[0] ?? [];
+});
+
 /** The apps that went back along with `o`'s app and have an update to bring them up again: Mud Hut's rows. */
 export const againRows = (o, apps) => (o?.state === "went-back" ? o.others ?? [] : []).flatMap((x) =>
   readyUpdates(apps).filter((r) => r.id === x.app && majorOf(r.installed?.version) === majorOf(x.to)));
@@ -498,11 +505,11 @@ export function outcomePill(o, t = defaultTranslate) {
  *               Mud Hut 0.3.6+ downloads while the app runs and then waits for it to close (an older one
  *               reports can_update:false with its own reason while an app runs).
  *   neutronBusy a Neutron update is running
- * Returns { pills, outcomePill, progress, button, launchLock, note, noteCls, log, again: the label for updating the apps
+ * Returns { pills, outcomePill, progress, button, launchLock, launchWait (the same in a few words), note, noteCls, log, again: the label for updating the apps
  * that went back too (againRows), or null }.
  */
 export function cardView({ row, id, name, pstate, job, outcome, appRunning = false, neutronBusy = false }, t = defaultTranslate) {
-  const view = { pills: [], outcomePill: null, progress: null, button: null, launchLock: null, note: null, noteCls: "", log: null, again: null };
+  const view = { pills: [], outcomePill: null, progress: null, button: null, launchLock: null, launchWait: null, note: null, noteCls: "", log: null, again: null };
   if (!row && !job && !pstate?.update_in_progress && !outcome) return view;
   const appName = row?.name ?? name;
   const act = activeUpdate(job, pstate);
@@ -512,10 +519,11 @@ export function cardView({ row, id, name, pstate, job, outcome, appRunning = fal
     // (`locked` false while it downloads: the apps stay usable, as with Creative Cloud); an older
     // one says nothing (null) and holds the prefix for the whole job.
     view.launchLock = act.locked === false ? null : waitSentence(act, pstate, t);
+    view.launchWait = view.launchLock && t("Waiting for {name}", { name: nameIn(pstate, act.apps?.[0] ?? act.app) });
     if (listed(act.apps, row ?? { id, name: appName })) {
       const back = act.kind === "rollback";
       const doing = act.kind === "install" ? t("Installing…") : act.kind === "remove" ? t("Removing…") : back ? t("Going back…") : t("Updating…");
-      view.pills.push({ text: doing, cls: "warn pulse" });
+      view.pills.push({ key: "job", text: doing, cls: "warn pulse" });
       // Mud Hut's own sentence when it gave one ("Downloading Premiere Pro"), else the stage.
       view.progress = {
         pct: typeof act.pct === "number" ? act.pct : null,
@@ -544,11 +552,11 @@ export function cardView({ row, id, name, pstate, job, outcome, appRunning = fal
   const u = row?.update;
   const nm = row?.new_major;
   if (u) {
-    view.pills.push({ text: t("Update {a} → {b}", { a: installedLabel(row), b: targetLabel(u) }), cls: "warn",
+    view.pills.push({ key: "update", text: t("Update {a} → {b}", { a: installedLabel(row), b: targetLabel(u) }), cls: "warn",
                       short: `${installedLabel(row)} → ${targetLabel(u)}` });   // the list view, where it stands beside Update
   }
   if (nm) {
-    view.pills.push({ text: t("{v} version available", { v: nm.label ?? nm.year }), cls: "",
+    view.pills.push({ key: "yearly", text: t("{v} version available", { v: nm.label ?? nm.year }), cls: "",
                       title: t("{app} {v} is a new yearly version.", { app: appName, v: nm.label ?? nm.year }) });
   }
 

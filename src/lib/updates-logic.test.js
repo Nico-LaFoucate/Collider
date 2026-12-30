@@ -7,7 +7,7 @@ import {
   ukey, upToSize, downloadDetail, joinNames, majorOf, updateAllPlan, cardView, prefixSummary, readyCount,
   dialogModel, dialogAction, outcomeFromAppResult, outcomeFromTerminal, outcomeFromLastUpdate,
   outcomeFromInstall, outcomeNote, SPEECH_LABEL, SPEECH_HELP, pickRow, rowKey, ykey, outcomeFor, sameYear, newestBuilds, blockedLines, installedProblem,
-  readyUpdates, backTarget, backLabel, outcomeFromRollback, outcomePill, backBlocked, againRows, activeUpdate, waitSentence, pickKey,
+  readyUpdates, backTarget, backLabel, outcomeFromRollback, outcomePill, backBlocked, againRows, relatedRows, activeUpdate, waitSentence, pickKey,
 } from "./updates-logic.js";
 import { readFileSync } from "node:fs";
 
@@ -174,6 +174,14 @@ test("going back stopped partway: what is back, what is not, and how to finish",
   const o = outcomeFromRollback({ event: "error", ok: false, code: "rollback-failed", exit: 8, message: "RAW", failed_app: "aftereffects", went_back: [PS], not_back: [AE, { app: "premiere", name: "Premiere Pro" }] }, { to: "26.2.2.6", label: "26.2.2" });
   assert.equal(outcomeNote(o, "Premiere Pro", "26.3"), "Going back stopped partway, and After Effects may not open until it finishes. Already back: Photoshop. Not yet: After Effects and Premiere Pro. The copies are kept: choose “Go back to Premiere Pro 26.2.2” again.");
   assert.deepEqual([o.others, o.failedApp], [[PS], "aftereffects"]);
+});
+
+test("two installed years: a related app is offered once, the one of the same year", () => {
+  const me = (year) => ({ id: "mediaencoder", name: "Media Encoder", installed: { year }, update: { to: "1", can_update: true } });
+  const row = { id: "premiere", installed: { year: 2026 }, related: ["mediaencoder", "mediaencoder", "audition"] };
+  assert.deepEqual(relatedRows(row, [me(2027), me(2026)]).map((r) => r.installed.year), [2026]);
+  assert.deepEqual(relatedRows(row, [me(2027)]).map((r) => r.installed.year), [2027]);
+  assert.deepEqual(relatedRows({ id: "x" }, []), []);
 });
 
 test("an updated app that can't go back says why; one that never was updated says nothing", () => {

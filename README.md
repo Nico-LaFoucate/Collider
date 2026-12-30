@@ -46,7 +46,7 @@ Collider is the user-facing frontend. **Neutron** is the compatibility engine un
 ### Setup & Updates
 
 - Set up, Update Neutron and Uninstall buttons, which run `neutron setup`, `neutron update` and `neutron uninstall`
-- Adobe app updates (through Mud Hut): checked when Collider starts and once a day while it's open. Each app's card shows its update to Adobe's newest version, and **Update all** updates every app in a prefix. A version with a known problem on Neutron is shown with the reason and can't be installed
+- Adobe app updates (through Mud Hut): checked when Collider starts and once a day while it's open. Each app's card shows its update to Adobe's newest version, and **Update all** updates every app in a prefix. A version with a known problem on Neutron is shown with the reason and can't be installed. A card keeps one line for all this: a pill with a › or the “+2” opens the rest
 - **Go back to …** in an app's menu puts the version before the last update back from a copy on your computer. Apps that were updated after it go back too, and can be updated again right after. **Update apps** then leaves that update out until a newer one appears
 - Speech to Text languages (through Mud Hut) for Premiere Pro and Media Encoder: English comes with a new Premiere Pro unless you turn it off, and **Speech to Text languages…** in the app's menu adds and removes the others
 - A backup before each update, put back automatically if anything fails (it can be turned off in Preferences)

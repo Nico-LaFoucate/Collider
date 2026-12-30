@@ -26,7 +26,7 @@
   import { updateAllPlan, readyUpdates, canUpdate, blockedLines, installedProblem, prefixSummary, readyCount, activeUpdate, waitSentence,
            cardView, joinNames, installedLabel, targetLabel, upToSize, downloadDetail, prefixError,
            SPEECH_APPS, SPEECH_LABEL, SPEECH_HELP, SPEECH_ENGLISH_HELP, speechEnglishLabel, speechFlags, speechReason, progressNote, installNote,
-           nextProgress, stageLabel, rowKey, backTarget, againRows } from "$lib/updates-logic.js";
+           nextProgress, stageLabel, rowKey, backTarget, againRows, relatedRows } from "$lib/updates-logic.js";
   import { open } from "@tauri-apps/plugin-dialog";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { onMount, onDestroy } from "svelte";
@@ -622,9 +622,7 @@
       if (!include.length) return;
       udReq = { kind: "all", prefix: p, rows: include, excluded: exclude };
     } else if (action === "update") {
-      const related = (row.related ?? []).map((id) => apps.find((a) => a.id === id))
-        .filter(canUpdate);
-      udReq = { kind: "update", prefix: p, row, related };
+      udReq = { kind: "update", prefix: p, row, related: relatedRows(row, apps) };
     } else if (action === "yearly" || action === "finish") {
       udReq = { kind: action, prefix: p, row };
     } else if (action === "again") {
