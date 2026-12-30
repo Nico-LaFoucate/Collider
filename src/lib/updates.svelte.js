@@ -342,14 +342,15 @@ async function runOne(prefix, { apps, to, noSnapshot }) {
  * "Go back to …" (`mudhut rollback`), confirmed by the user: a job on the prefix like an update, which Mud Hut holds from the
  * start. How it ended is that install's outcome; Mud Hut's own texts go into "Copy details".
  *   snapshot  the kept copy, so the right yearly version goes back
+ *   along     ids of the apps updated later, which go back first
  *   from, to  the builds, and `label` the version the user saw
  */
-export async function runRollback({ prefix, app, snapshot, from = null, to = null, label = null }) {
+export async function runRollback({ prefix, app, snapshot, along = [], from = null, to = null, label = null }) {
   if (upd.jobs[prefix] || !snapshot) return null;
   const major = majorOf(from ?? to);
   clearOutcomes(prefix, app, major);
   delete upd.outcomes[ukey(prefix, app)];
-  upd.jobs[prefix] = { kind: "rollback", apps: [app], app, stage: "rollback", pct: null, msg: "", label: null, locked: true };
+  upd.jobs[prefix] = { kind: "rollback", apps: [...new Set([app, ...along])], app, stage: "rollback", pct: null, msg: "", label: null, locked: true };
   let o;
   try {
     const r = await rollbackAdobeApp({ prefix, app, snapshot, onEvent: (ev) => { if (ev.event === "progress") track(prefix, { ...ev, pct: null }); } });
@@ -361,6 +362,13 @@ export async function runRollback({ prefix, app, snapshot, from = null, to = nul
   } finally {
     delete upd.jobs[prefix];
   }
+  // Each app that went back too says so on its own card, and so does the one it stopped at.
+  for (const x of o.others ?? []) {
+    clearOutcomes(prefix, x.app, majorOf(x.to));
+    delete upd.outcomes[ukey(prefix, x.app)];
+    record(prefix, x.app, { state: "went-back", from: x.from, to: x.to, label: x.to_label ?? x.to });
+  }
+  if (o.failedApp && o.failedApp !== app) record(prefix, o.failedApp, { ...o, name: nameOf(prefix, app), from: null, to: null });
   record(prefix, app, o, major);
   await check([prefix], { offline: true, partial: true });
   hooks.prefixChanged(prefix);

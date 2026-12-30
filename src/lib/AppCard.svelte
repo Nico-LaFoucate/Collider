@@ -8,7 +8,7 @@
   import { logs, openLogFor } from "$lib/logs.svelte.js";
   import { logFor, showLog } from "$lib/log-sessions.js";
   import { upd, outcomeFor } from "$lib/updates.svelte.js";
-  import { cardView, pickRow, installedProblem, backLabel, activeUpdate, waitSentence } from "$lib/updates-logic.js";
+  import { cardView, pickRow, installedProblem, backLabel, backBlocked, activeUpdate, waitSentence } from "$lib/updates-logic.js";
   import { removableRow, removeVersion } from "$lib/app-remove.js";
   import { speechRow } from "$lib/speech-packs.js";
   import SpeechNote from "$lib/SpeechNote.svelte";
@@ -185,6 +185,7 @@
 
   // "Go back to Premiere Pro 27.0.0": while Mud Hut has a copy it can put back over this install.
   const back = $derived(backLabel(urow, $tr));
+  const backWhy = $derived(backBlocked(urow, $tr));      // it was updated, but can't go back: a grey line with the reason
   const backWait = $derived.by(() => {
     const act = activeUpdate(upd.jobs[prefix], upd.prefixes[prefix]);
     return act ? waitSentence(act, upd.prefixes[prefix], $tr) : neutronBusy ? $tr("Wait for the Neutron update to finish.") : null;
@@ -311,8 +312,8 @@
       {#if uv.progress.detail}<div class="upd-msg upd-detail">{uv.progress.detail}</div>{/if}
     </div>
   {/if}
-  {#if uv.note}<div class="card-note {uv.noteCls}">{uv.note}</div>{/if}
-  {#if problem && !uv.progress}<div class="card-note warn">{problem.text}{#if problem.button}<button class="note-btn" disabled={!!backWait} title={backWait ?? ""} onclick={goBack}>{problem.button}</button>{/if}</div>{/if}
+  {#if uv.note}<div class="card-note {uv.noteCls}">{uv.note}{#if uv.again}<button class="note-btn" onclick={() => onupdate?.("again", urow)}>{uv.again}</button>{/if}</div>{/if}
+  {#if problem && !uv.progress}<div class="card-note warn">{problem.text}{#if problem.why}{" "}{problem.why}{/if}{#if problem.button}<button class="note-btn" disabled={!!backWait} title={backWait ?? ""} onclick={goBack}>{problem.button}</button>{/if}</div>{/if}
   {#if !uv.progress}<SpeechNote {prefix} id={app.id} row={urow} />{/if}
   {#if uv.log}<div class="card-log">{$tr('Log:')} <span class="sel">{uv.log}</span></div>{/if}
 
@@ -334,6 +335,8 @@
           {/if}
           {#if back}
             <button class="menu-item" disabled={!!backWait} title={backWait ?? ""} onclick={goBack}>{back}…</button>
+          {:else if backWhy}
+            <div class="menu-off" aria-disabled="true">{$tr("Go back to the previous version")}<div class="menu-why">{backWhy}</div></div>
           {/if}
           <button class="menu-item danger" onclick={onForceQuit}>{$tr("Force quit {name}", { name: app.name })}</button>
         </div>
@@ -345,6 +348,8 @@
           {/if}
           {#if back}
             <button class="menu-item" disabled={!!backWait} title={backWait ?? ""} onclick={goBack}>{back}…</button>
+          {:else if backWhy}
+            <div class="menu-off" aria-disabled="true">{$tr("Go back to the previous version")}<div class="menu-why">{backWhy}</div></div>
           {/if}
           {#if removeRow}
             <button class="menu-item danger" onclick={openRemove}>{$tr("Remove…")}</button>
@@ -417,6 +422,8 @@
   .menu { position: fixed; left: 0; top: 0; min-width: 170px; width: max-content; max-width: calc(100vw - 16px); box-sizing: border-box; background: #1a1a20; border: 1px solid rgba(255,255,255,0.1); border-radius: 9px; padding: 4px; z-index: 10; box-shadow: 0 8px 24px -8px rgba(0,0,0,0.7); }
   .menu-item { display: block; width: 100%; padding: 8px 10px; border-radius: 6px; border: none; background: transparent; color: #e8e8ec; font-size: 12px; text-align: left; cursor: pointer; }
   .menu-item:hover { background: rgba(255,255,255,0.06); }
+  .menu-off { padding: 8px 10px; font-size: 12px; color: rgba(255,255,255,0.4); cursor: default; }
+  .menu-why { max-width: 240px; margin-top: 3px; font-size: 10.5px; line-height: 1.4; }
   .menu-item:disabled { opacity: 0.45; cursor: default; background: transparent; }
   .menu-item.danger { color: #ff9b9b; }
   .menu-item.danger:hover { background: rgba(226,75,74,0.14); }

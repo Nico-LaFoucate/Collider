@@ -453,6 +453,13 @@ test("going back runs as a job on the prefix; its outcome is that year's, and ra
   fake.rollback = () => ({ event: "result", ok: true, from: "27.0.1.4", to: "27.0.0.40", notes: [] });
   await store.runRollback(a);
   assert.equal(store.outcomeFor(P, "premiere", r27).state, "went-back");
+  // Apps that go along: part of the job, and each says so on its own card, also when it stops partway.
+  const ps = { app: "photoshop", name: "Photoshop", from: "28.0.1.9", to: "28.0.0.20", to_label: "28.0" }, ae = { app: "aftereffects", name: "After Effects" };
+  fake.rollback = () => { during = [...upd.jobs[P].apps]; return { event: "error", ok: false, code: "rollback-failed", failed_app: "aftereffects", went_back: [ps], not_back: [ae, { app: "premiere", name: "Premiere Pro" }] }; };
+  await store.runRollback({ ...a, along: ["photoshop", "aftereffects"] });
+  assert.deepEqual(during, ["premiere", "photoshop", "aftereffects"]);
+  const of = (id, version) => store.outcomeFor(P, id, row(id, id, { installed: { version, year: 2027 } }));
+  assert.deepEqual([of("photoshop", "28.0.0.20").label, of("aftereffects", "27.0.1.2").code, of("premiere", "27.0.1.4").code], ["28.0", "rollback-failed", "rollback-failed"]);
   // Nothing runs while another job holds the prefix.
   upd.jobs[P] = { kind: "update", apps: ["photoshop"] };
   fake.calls.length = 0;

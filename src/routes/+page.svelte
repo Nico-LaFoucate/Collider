@@ -26,7 +26,7 @@
   import { updateAllPlan, readyUpdates, canUpdate, blockedLines, installedProblem, prefixSummary, readyCount, activeUpdate, waitSentence,
            cardView, joinNames, installedLabel, targetLabel, upToSize, downloadDetail, prefixError,
            SPEECH_APPS, SPEECH_LABEL, SPEECH_HELP, SPEECH_ENGLISH_HELP, speechEnglishLabel, speechFlags, speechReason, progressNote, installNote,
-           nextProgress, stageLabel, rowKey, backTarget } from "$lib/updates-logic.js";
+           nextProgress, stageLabel, rowKey, backTarget, againRows } from "$lib/updates-logic.js";
   import { open } from "@tauri-apps/plugin-dialog";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { onMount, onDestroy } from "svelte";
@@ -76,7 +76,7 @@
         jobs.push(t("{app} is being removed from “{prefix}”. Close Collider after that finishes.", { app: j.label, prefix: pname }));
       } else if (j.kind === "rollback") {
         jobs.push(t("{app} is going back to its previous version in “{prefix}”. If you close Collider, that keeps going.",
-                   { app: upd.prefixes[p]?.apps?.find((a) => a.id === j.app)?.name ?? j.app, prefix: pname }));
+                   { app: upd.prefixes[p]?.apps?.find((a) => a.id === j.apps[0])?.name ?? j.apps[0], prefix: pname }));
       } else {
         const names = joinNames(j.apps.map((id) => upd.prefixes[p]?.apps?.find((a) => a.id === id)?.name ?? id));
         if (j.later) {
@@ -613,7 +613,7 @@
   const neutronBusy = $derived(nrun.phase === "running");
 
   /** Open the dialog for `action` on `row` in prefix `p`:
-   *  update | yearly | finish | rollback | all. */
+   *  update | yearly | finish | rollback | again (the apps that went back along with `row`) | all. */
   function openUpdate(p, action, row = null) {
     const apps = upd.prefixes[p]?.apps ?? [];
     if (action !== "all" && !row) return;   // Mud Hut no longer reports that app here
@@ -627,6 +627,9 @@
       udReq = { kind: "update", prefix: p, row, related };
     } else if (action === "yearly" || action === "finish") {
       udReq = { kind: action, prefix: p, row };
+    } else if (action === "again") {
+      const rows = againRows(outcomeFor(p, row.id, row), apps);
+      if (rows.length) udReq = { kind: "all", prefix: p, rows, excluded: [] };
     } else if (action === "rollback" && backTarget(row)) {
       udReq = { kind: action, prefix: p, row, date: when(backTarget(row).updated_at) };
     }
@@ -1593,8 +1596,9 @@
                           {#if cv.button?.reason && row.update?.can_update === false}
                             <div class="updv-note">{cv.button.reason}</div>
                           {/if}
-                          {#if cv.note}<div class="updv-note {cv.noteCls}">{cv.note}</div>{/if}
-                          {#if problem}<div class="updv-note warn">{problem.text}{#if problem.button && !cv.progress}<br /><button class="ghost sm updv-back" disabled={!!lock} title={lock ?? ""}
+                          {#if cv.note}<div class="updv-note {cv.noteCls}">{cv.note}{#if cv.again}<br /><button class="ghost sm updv-back"
+                                    onclick={() => openUpdate(p.path, "again", row)}>{cv.again}</button>{/if}</div>{/if}
+                          {#if problem}<div class="updv-note warn">{problem.text}{#if problem.why}{" "}{problem.why}{/if}{#if problem.button && !cv.progress}<br /><button class="ghost sm updv-back" disabled={!!lock} title={lock ?? ""}
                                     onclick={() => openUpdate(p.path, "rollback", row)}>{problem.button}</button>{/if}</div>{/if}
                           {#if cv.log}<div class="updv-note">{$tr('Log:')} <span class="sel">{cv.log}</span></div>{/if}
                           {#if !cv.progress}<SpeechNote prefix={p.path} id={row.id} {row} />{/if}
