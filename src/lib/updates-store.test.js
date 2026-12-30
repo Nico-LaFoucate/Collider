@@ -20,6 +20,7 @@ writeFileSync(join(cache, "api.js"), `
   export const fake = { calls: [], check: null, update: null, install: null };
   export async function checkAdobeUpdates(prefixes, opts) { fake.calls.push(["check", prefixes, opts]); return fake.check(prefixes, opts); }
   export async function updateAdobeApps(args) { fake.calls.push(["update", args]); return fake.update(args); }
+  export async function rollbackAdobeApp(args) { fake.calls.push(["rollback", args]); return fake.rollback(args); }
   export async function installApp(args) { fake.calls.push(["install", args]); return fake.install(args); }
   export async function speechPacksSupported() { fake.calls.push(["speechSupported"]); return fake.speechSupported(); }
   export async function speechPacks(args) { fake.calls.push(["speech", args]); return fake.speech(args); }
@@ -428,4 +429,33 @@ test("speech: the install's own step has no percentage, so the card's bar does n
   const installed = pcts.indexOf(100, 1);
   assert.deepEqual(pcts.slice(-5), [null, null, null, 100, 100]);
   assert.ok(installed > 0);
+});
+
+test("going back runs as a job on the prefix; its outcome is that year's, and raw text goes to Copy details", async () => {
+  const r26 = row("premiere", "Premiere Pro"), r27 = row("premiere", "Premiere Pro", { installed: { version: "27.0.1.4", year: 2027 } });
+  upd.prefixes = { [P]: pobj(P, [r26, r27]) };
+  fake.check = () => result([pobj(P, [r26, r27])]);
+  let during = null;
+  fake.rollback = ({ onEvent }) => {
+    onEvent({ event: "progress", app: "premiere", stage: "rollback", pct: 5, msg: "putting back" });
+    during = { ...upd.jobs[P] };
+    return { event: "error", ok: false, code: "rollback-changed", exit: 1, message: "RAW TEXT", prefix_changed: false };
+  };
+  const a = { prefix: P, app: "premiere", snapshot: "S27", from: "27.0.1.4", to: "27.0.0.40", label: "27.0" };
+  await store.runRollback(a);
+  assert.deepEqual([during.kind, during.stage, during.pct, during.locked], ["rollback", "rollback", null, true]);
+  const { onEvent, ...sent } = fake.calls.find((c) => c[0] === "rollback")[1];
+  assert.deepEqual(sent, { prefix: P, app: "premiere", snapshot: "S27" });
+  assert.equal(store.outcomeFor(P, "premiere", r27).code, "rollback-changed");
+  assert.equal(store.outcomeFor(P, "premiere", r26), undefined, "2026 says nothing");
+  assert.ok(upd.details.some((d) => d.includes("RAW TEXT")));
+  assert.equal(upd.jobs[P], undefined);
+  fake.rollback = () => ({ event: "result", ok: true, from: "27.0.1.4", to: "27.0.0.40", notes: [] });
+  await store.runRollback(a);
+  assert.equal(store.outcomeFor(P, "premiere", r27).state, "went-back");
+  // Nothing runs while another job holds the prefix.
+  upd.jobs[P] = { kind: "update", apps: ["photoshop"] };
+  fake.calls.length = 0;
+  assert.equal(await store.runRollback(a), null);
+  assert.equal(fake.calls.length, 0);
 });

@@ -21,12 +21,12 @@
   import PluginsPanel from "$lib/PluginsPanel.svelte";
   import SupportPanel from "$lib/SupportPanel.svelte";
   import { upd, startUpdateChecks, stopUpdateChecks, setUpdateHooks, check, checkNow,
-           runUpdate, runYearlyInstall, runWizardInstall, targetLabels, anyJob, outcomeFor, checkSpeechSupport, ukey } from "$lib/updates.svelte.js";
+           runUpdate, runRollback, runYearlyInstall, runWizardInstall, targetLabels, anyJob, outcomeFor, checkSpeechSupport, ukey } from "$lib/updates.svelte.js";
   import { plug } from "$lib/plugin-job.svelte.js";
-  import { updateAllPlan, canUpdate, blockedLines, installedProblem, prefixSummary, readyCount, activeUpdate, waitSentence,
+  import { updateAllPlan, readyUpdates, canUpdate, blockedLines, installedProblem, prefixSummary, readyCount, activeUpdate, waitSentence,
            cardView, joinNames, installedLabel, targetLabel, upToSize, downloadDetail, prefixError,
            SPEECH_APPS, SPEECH_LABEL, SPEECH_HELP, SPEECH_ENGLISH_HELP, speechEnglishLabel, speechFlags, speechReason, progressNote, installNote,
-           nextProgress, stageLabel, rowKey } from "$lib/updates-logic.js";
+           nextProgress, stageLabel, rowKey, backTarget } from "$lib/updates-logic.js";
   import { open } from "@tauri-apps/plugin-dialog";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { onMount, onDestroy } from "svelte";
@@ -74,6 +74,9 @@
                    { app: j.label, prefix: pname }));
       } else if (j.kind === "remove") {
         jobs.push(t("{app} is being removed from “{prefix}”. Close Collider after that finishes.", { app: j.label, prefix: pname }));
+      } else if (j.kind === "rollback") {
+        jobs.push(t("{app} is going back to its previous version in “{prefix}”. If you close Collider, that keeps going.",
+                   { app: upd.prefixes[p]?.apps?.find((a) => a.id === j.app)?.name ?? j.app, prefix: pname }));
       } else {
         const names = joinNames(j.apps.map((id) => upd.prefixes[p]?.apps?.find((a) => a.id === id)?.name ?? id));
         if (j.later) {
@@ -610,7 +613,7 @@
   const neutronBusy = $derived(nrun.phase === "running");
 
   /** Open the dialog for `action` on `row` in prefix `p`:
-   *  update | yearly | finish | all. */
+   *  update | yearly | finish | rollback | all. */
   function openUpdate(p, action, row = null) {
     const apps = upd.prefixes[p]?.apps ?? [];
     if (action !== "all" && !row) return;   // Mud Hut no longer reports that app here
@@ -624,6 +627,8 @@
       udReq = { kind: "update", prefix: p, row, related };
     } else if (action === "yearly" || action === "finish") {
       udReq = { kind: action, prefix: p, row };
+    } else if (action === "rollback" && backTarget(row)) {
+      udReq = { kind: action, prefix: p, row, date: when(backTarget(row).updated_at) };
     }
   }
 
@@ -631,6 +636,10 @@
     const req = udReq;
     udReq = null;
     if (!req || !a) return;
+    if (a.op === "rollback") {
+      runRollback({ prefix: req.prefix, ...a });
+      return;
+    }
     if (a.op === "install") {
       runYearlyInstall({ prefix: req.prefix, app: a.app, name: req.row.name, version: a.version, label: a.label,
                          removePrevious: a.removePrevious, speechPacks: a.speechPacks, noSpeechPack: a.noSpeechPack });
@@ -645,7 +654,7 @@
 
   // The Apps header's "Update apps": the selected prefix's updates, when there are two or more
   // (one is the card's own button) and nothing already holds the prefix.
-  const updatable = $derived(prefix ? updateAllPlan(upd.prefixes[prefix]?.apps).include : []);
+  const updatable = $derived(prefix ? readyUpdates(upd.prefixes[prefix]?.apps) : []);
   const prefixActive = (p) => activeUpdate(upd.jobs[p], upd.prefixes[p]);
   // The nav count: updates ready across every registered prefix.
   const readyN = $derived(upd.supported ? readyCount(upd.prefixes) : 0);
@@ -1546,7 +1555,7 @@
               {#each prefixes.filter((x) => x.valid) as p (p.path)}
                 {@const ps = upd.prefixes[p.path]}
                 {@const act = prefixActive(p.path)}
-                {@const choices = updateAllPlan(ps?.apps).include}
+                {@const choices = readyUpdates(ps?.apps)}
                 {@const lock = lockFor(p.path)}
                 <div class="updv-prefix">
                   <div class="updv-pname">{p.name} <span class="updv-ppath">{p.path}</span></div>
@@ -1564,7 +1573,7 @@
                     {#each ps.apps ?? [] as row (rowKey(row))}
                       {@const cv = cardView({ row, id: row.id, name: row.name, pstate: ps, job: upd.jobs[p.path],
                                                outcome: outcomeFor(p.path, row.id, row), neutronBusy }, $tr)}
-                      {@const problem = installedProblem(row, p.path, $tr)}
+                      {@const problem = installedProblem(row, $tr)}
                       <div class="updv-row">
                         <div class="updv-main">
                           <div class="updv-name">{row.name} <span class="updv-ver">{installedLabel(row)}</span>
@@ -1585,7 +1594,8 @@
                             <div class="updv-note">{cv.button.reason}</div>
                           {/if}
                           {#if cv.note}<div class="updv-note {cv.noteCls}">{cv.note}</div>{/if}
-                          {#if problem}<div class="updv-note warn">{problem.text}{#if problem.command}<br /><span class="sel">{problem.command}</span>{/if}</div>{/if}
+                          {#if problem}<div class="updv-note warn">{problem.text}{#if problem.button && !cv.progress}<br /><button class="ghost sm updv-back" disabled={!!lock} title={lock ?? ""}
+                                    onclick={() => openUpdate(p.path, "rollback", row)}>{problem.button}</button>{/if}</div>{/if}
                           {#if cv.log}<div class="updv-note">{$tr('Log:')} <span class="sel">{cv.log}</span></div>{/if}
                           {#if !cv.progress}<SpeechNote prefix={p.path} id={row.id} {row} />{/if}
                         </div>
@@ -2423,6 +2433,7 @@
   .updv-pill.bad { background: rgba(226,75,74,0.12); color: #ff9b9b; border-color: rgba(226,75,74,0.25); }
   .updv-status.muted { color: rgba(255,255,255,0.4); }
   .updv-note { font-size: 11px; color: rgba(255,255,255,0.5); margin-top: 3px; line-height: 1.45; }
+  .updv-back { margin-top: 5px; }
   .updv-note.warn { color: #f2c374; }
   .updv-note.bad { color: #ff9b9b; }
   .updv-acts { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; flex-shrink: 0; }

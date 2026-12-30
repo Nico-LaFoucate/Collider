@@ -143,7 +143,7 @@ export function activeUpdate(job, pstate) {
     const apps = u.apps ?? [];
     // Mud Hut 0.3.8+ records installs too (`command` "install", `label` "Animate": the app is not in
     // the prefix's list yet); older ones only record updates.
-    return { ours: false, kind: u.command === "install" ? "install" : "update", apps, app: apps[0] ?? null,
+    return { ours: false, kind: u.command === "install" || u.command === "rollback" ? u.command : "update", apps, app: apps[0] ?? null,
              stage: u.stage ?? null, pct: typeof u.pct === "number" ? u.pct : null, msg: u.msg ?? null,
              startedAt: u.started_at ?? null, log: u.log ?? null, label: u.label ?? null,
              locked: typeof u.prefix_held === "boolean" ? u.prefix_held : null };
@@ -159,6 +159,7 @@ export function activeName(act, pstate) {
 
 /** The sentence that locks Launch (and other updates) while a job runs in the prefix. */
 export function waitSentence(act, pstate, t = defaultTranslate) {
+  if (act.kind === "rollback") return t("Wait until {name} is back on its previous version.", { name: activeName(act, pstate) });
   const what = t(act.kind === "install" ? "install" : act.kind === "remove" ? "removal" : "update");
   return t("Wait for the {name} {what} to finish.", { name: activeName(act, pstate), what });
 }
@@ -187,17 +188,28 @@ export function updateAllPlan(apps) {
            exclude: rows.filter((r) => !canUpdate(r)).map((row) => ({ row, why: row.update.blocked_reason ?? null })) };
 }
 
+/** The ones "Update apps" starts with: not a build the user went back from (Mud Hut's `went_back`, until a newer one is out). */
+export const readyUpdates = (apps) => updateAllPlan(apps).include.filter((r) => !r.update.went_back);
+
+/** What this install can go back to: { version, label, snapshot, updated_at }, or null. Mud Hut names it only while its kept
+ *  copy can really be put back; an older one does not name it. */
+export const backTarget = (row) => (row?.installed?.rollback === true && row.installed.rollback_to?.snapshot ? row.installed.rollback_to : null);
+/** "Go back to Premiere Pro 27.0.0", or null. */
+export const backLabel = (row, t = defaultTranslate) => {
+  const to = backTarget(row);
+  return to ? t("Go back to {name} {v}", { name: row.name, v: to.label ?? to.version }) : null;
+};
+
 /** The newer versions of a row that have a known problem on Neutron, so they cannot be installed: one sentence each. */
 export const blockedLines = (row, t = defaultTranslate) => (row?.blocked ?? []).map((b) =>
   t("{name} {v} has a known problem on Neutron and can't be installed: {reason}", { name: row.name, v: b.year ?? b.label ?? b.to, reason: b.reason ?? "" }));
 
-/** The installed version itself has such a problem: { text, command (the way back, or null) }, else null. */
-export function installedProblem(row, prefix, t = defaultTranslate) {
+/** The installed version itself has such a problem: { text, button (the way back, or null) }, else null. */
+export function installedProblem(row, t = defaultTranslate) {
   const i = row?.installed;
   if (!i?.blocked_reason) return null;
-  const text = t("{name} {v} has a known problem on Neutron: {reason}", { name: row.name, v: installedLabel(row), reason: i.blocked_reason });
-  return { text: i.rollback ? `${text} ${t("To go back to the version before, run this in a terminal:")}` : text,
-           command: i.rollback ? `mudhut rollback --prefix '${prefix}' --app ${row.id}` : null };
+  return { text: t("{name} {v} has a known problem on Neutron: {reason}", { name: row.name, v: installedLabel(row), reason: i.blocked_reason }),
+           button: backLabel(row, t) };
 }
 
 // --- outcomes --------------------------------------------------------------------------------
@@ -224,6 +236,38 @@ export function outcomeFromTerminal(r) {
   if (r?.ok === true) return { state: "updated", message: null };
   const state = r?.exit === 7 ? "rolled_back" : r?.exit === 8 ? "incomplete" : "failed";
   return { state, message: r?.message ?? null, log: r?.log ?? null };
+}
+
+/** How `mudhut rollback` ended, from its terminal object: { state: "went-back" | "not-back", from, to, label, code, apps, kept }.
+ *  `kept`: the folder with files the user changed since the update. Mud Hut's own texts are for "Copy details" only. */
+export function outcomeFromRollback(r, { from = null, to = null, label = null } = {}) {
+  const base = { from: r?.from ?? from, to: r?.to ?? to, label };
+  if (r?.ok === true) {
+    const kept = (r.notes ?? []).map((n) => /files changed since the update are kept in (.+?) \(\d+\)/.exec(n)?.[1]).find(Boolean) ?? null;
+    return { ...base, state: "went-back", kept };
+  }
+  // The files are back, but the program file names another version.
+  const code = r?.event !== "error" && r?.ok === false ? "other-version" : r?.code ?? null;
+  return { ...base, state: "not-back", code, apps: r?.apps_running ?? [] };
+}
+
+/** Why an app is not back on its previous version, in words for Mud Hut's code. */
+function backReason(o, name, t) {
+  const v = o.label ?? o.to ?? "";
+  switch (o.code) {
+    case "app-running": case "prefix-busy": return o.apps?.length ? t("Close {apps} first, then try again.", { apps: joinNames(o.apps, t) })
+      : t("Something in this prefix is still running. Close every Adobe app, then try again.");
+    case "installer-running": return t("Adobe's installer is running in this prefix. Try again when it has finished.");
+    case "update-running": return t("An update or install is running in this prefix. Try again when it has finished.");
+    case "no-snapshot": return t("The copy of the previous version is no longer there.");
+    case "rollback-order": return t("Another Adobe app in this prefix was updated later. Go back with that one first.");
+    case "rollback-changed": return t("Another Adobe app in this prefix was installed, updated or removed since that update, and going back would damage it.");
+    case "snapshot-linked": return t("Its folder was a link when the copy was made, so the copy can't be put back.");
+    case "bad-prefix": return t("This prefix's folder is missing or damaged.");
+    case "rollback-failed": return t("Going back stopped partway, and {name} may not open until it finishes. The copy is kept: choose “Go back to {name} {v}” again.", { name, v });
+    case "other-version": return t("The copy was put back, but {name} doesn't report version {v}. Start it once to check that it works.", { name, v });
+    default: return t("Going back to {v} didn't work. “Copy details” has the reason.", { v });
+  }
 }
 
 /**
@@ -373,6 +417,11 @@ export const isFailure = (o) => !!o && FAILED.has(o.state);
 /** The sentence(s) a card or row shows for an outcome. `fromLabel` is the version the app had. */
 export function outcomeNote(o, name, fromLabel, t = defaultTranslate) {
   if (!o) return null;
+  if (o.state === "went-back") return o.kept ? t("Files you had changed in its folder are kept in {folder}.", { folder: o.kept }) : null;
+  if (o.state === "not-back") {
+    const why = backReason(o, name, t);
+    return ["rollback-failed", "other-version", null].includes(o.code) ? why : `${t("{name} wasn't changed.", { name })} ${why}`;
+  }
   const parts = [];
   if (o.state === "unchanged") {
     parts.push(fromLabel ? t("{name} wasn't changed and still opens as {v}.", { name, v: fromLabel }) : t("{name} wasn't changed.", { name }));
@@ -395,6 +444,9 @@ export function outcomePill(o, t = defaultTranslate) {
   switch (o?.state) {
     case "updated": return { text: o.toLabel ? t("Updated to {v}", { v: o.toLabel }) : t("Updated"), cls: "ok" };
     case "installed": return { text: o.label ? t("{label} installed", { label: o.label }) : t("Installed"), cls: "ok" };
+    case "went-back": return { text: t("Back on {v}", { v: o.label ?? o.to }), cls: "ok" };
+    case "not-back": return o.code === "rollback-failed" ? { text: t("Going back incomplete"), cls: "bad" }
+      : o.code === "other-version" ? null : { text: t("Didn't go back"), cls: "warn" };
     case "unchanged": return { text: t("Not updated"), cls: "warn" };
     case "rolled_back": return { text: t("Update put back"), cls: "warn" };
     case "incomplete": return { text: t("Update incomplete"), cls: "bad" };
@@ -430,12 +482,13 @@ export function cardView({ row, id, name, pstate, job, outcome, appRunning = fal
     // one says nothing (null) and holds the prefix for the whole job.
     view.launchLock = act.locked === false ? null : waitSentence(act, pstate, t);
     if (listed(act.apps, row ?? { id, name: appName })) {
-      const doing = act.kind === "install" ? t("Installing…") : act.kind === "remove" ? t("Removing…") : t("Updating…");
+      const back = act.kind === "rollback";
+      const doing = act.kind === "install" ? t("Installing…") : act.kind === "remove" ? t("Removing…") : back ? t("Going back…") : t("Updating…");
       view.pills.push({ text: doing, cls: "warn pulse" });
       // Mud Hut's own sentence when it gave one ("Downloading Premiere Pro"), else the stage.
       view.progress = {
         pct: typeof act.pct === "number" ? act.pct : null,
-        text: act.msg || stageLabel(act.stage, t) || "",
+        text: (!back && act.msg) || stageLabel(act.stage, t) || "",
         detail: downloadDetail(act.bytes, t),
         // Mud Hut waits for apps to close: its sentence says which, so it must be read whole.
         waiting: act.stage === "waiting",
@@ -452,7 +505,7 @@ export function cardView({ row, id, name, pstate, job, outcome, appRunning = fal
   view.outcomePill = op;   // on its own too, for views that list the update itself in words
   if (o) {
     view.note = outcomeNote(o, appName, installedLabel(row) || o.from, t);
-    view.noteCls = o.state === "incomplete" ? "bad" : isFailure(o) || o.state === "refused" || o.warn ? "warn" : "";
+    view.noteCls = o.state === "incomplete" || (o.state === "not-back" && o.code === "rollback-failed") ? "bad" : o.state === "not-back" || isFailure(o) || o.state === "refused" || o.warn ? "warn" : "";
     view.log = isFailure(o) ? o.log ?? null : null;
   }
 
@@ -495,6 +548,7 @@ export function prefixSummary({ pstate, job, outcomes = {}, outcomeOf = (r) => o
   const act = activeUpdate(job, pstate);
   if (act) {
     const pct = typeof act.pct === "number" ? ` ${act.pct}%` : "";
+    if (act.kind === "rollback") return { dot: "warn", text: `${t("Putting back {name}…", { name: activeName(act, pstate) })}${pct}`, action: null };
     const what = act.kind === "install" ? t("Installing") : act.kind === "remove" ? t("Removing") : t("Updating");
     return { dot: "warn", text: `${what} ${activeName(act, pstate)}…${pct}`, action: null };
   }
@@ -505,10 +559,12 @@ export function prefixSummary({ pstate, job, outcomes = {}, outcomeOf = (r) => o
     listed([pstate.last_update?.app], r) && sameYear(pstate.last_update, r) ? pstate.last_update : null))?.state === "incomplete");
   if (stuck) return { dot: "bad", text: t("The {name} update stopped partway. Run it again.", { name: stuck.name }),
                       action: { kind: "finish", id: stuck.id } };
-  const { include, exclude } = updateAllPlan(apps);
+  const { include: all, exclude } = updateAllPlan(apps);
+  // Only a version the user went back from is left: still offered, without the dot that asks for attention.
+  const ready = readyUpdates(apps), include = ready.length ? ready : all.slice(0, 1);
   if (include.length === 1) {
     const r = include[0];
-    return { dot: "warn", text: t("{name} {v} is available", { name: r.name, v: targetLabel(r.update) }),
+    return { dot: ready.length ? "warn" : "", text: t("{name} {v} is available", { name: r.name, v: targetLabel(r.update) }),
              action: { kind: "update", id: r.id } };
   }
   if (include.length > 1) return { dot: "warn", text: t("{n} updates available", { n: include.length }), action: { kind: "all" } };
@@ -525,10 +581,10 @@ export function prefixSummary({ pstate, job, outcomes = {}, outcomeOf = (r) => o
 /** Mud Hut's sentence for a prefix it could not check (`error`; `message` accepted too). */
 export const prefixError = (pstate, t = defaultTranslate) => pstate?.error ?? pstate?.message ?? t("Couldn't check this prefix.");
 
-/** How many updates are ready across the given prefix objects (the nav count). */
+/** How many updates (`readyUpdates`) are ready across the given prefix objects (the nav count). */
 export function readyCount(prefixStates) {
   let n = 0;
-  for (const p of Object.values(prefixStates ?? {})) n += updateAllPlan(p?.apps).include.length;
+  for (const p of Object.values(prefixStates ?? {})) n += readyUpdates(p?.apps).length;
   return n;
 }
 
@@ -547,23 +603,25 @@ function workLine(prefixName, all, t = defaultTranslate) {
 }
 const capital = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
-/** The dialog's rows by app: [{id, name, rows}]. `mudhut update` takes an app's id and updates every installed
- *  year of it that has an update, so two years of one app are one choice. */
+/** The dialog's rows by app: [{key, id, name, rows, back}]. `mudhut update` takes an app's id and updates every installed
+ *  year of it that has an update, so two years of one app are one choice; one the user went back from (`back`) is its own. */
 function appGroups(rows) {
   const out = new Map();
   for (const r of rows ?? []) {
-    if (!out.has(r.id)) out.set(r.id, { id: r.id, name: r.name, rows: [] });
-    out.get(r.id).rows.push(r);
+    const back = !!r.update?.went_back, key = pickKey(r.id, back);
+    if (!out.has(key)) out.set(key, { key, id: r.id, name: r.name, rows: [], back });
+    out.get(key).rows.push(r);
   }
   return [...out.values()];
 }
-/** The key of an app's check box in the dialog's choices. Until the user touches it, it is checked. */
-export const pickKey = (id) => `app:${id}`;
-const pickedApps = (req, choices) => appGroups(req.rows).filter((a) => choices[pickKey(a.id)] ?? true);
+/** The key of an app's check box in the dialog's choices. Until the user touches it, it is checked, except for an update the
+ *  user went back from. */
+export const pickKey = (id, back = false) => `app:${id}${back ? ":back" : ""}`;
+const pickedApps = (req, choices) => appGroups(req.rows).filter((a) => choices[a.key] ?? !a.back);
 /** The names of apps Mud Hut ties together (`related`) when some of them are chosen and others that have an update here
  *  are not; else null. */
 function linkedLeftOut(rows, chosen) {
-  const all = appGroups(rows), ids = new Set(chosen.map((a) => a.id));
+  const ids = new Set(chosen.map((a) => a.id)), all = appGroups(rows).filter((a) => !a.back || ids.has(a.id));
   for (const a of chosen) {
     const group = all.filter((b) => b.id === a.id || a.rows.some((r) => (r.related ?? []).includes(b.id)));
     if (group.some((b) => !ids.has(b.id))) return group.map((b) => b.name);
@@ -600,6 +658,7 @@ export const speechFlags = ({ english = true, all = false }) => ({ speechPacks: 
  *   { kind: "all", rows, excluded }           the prefix's updates, each app with a check box; rows and excluded: updateAllPlan's
  *   { kind: "yearly", row }                   a new yearly version, installed next to this one
  *   { kind: "finish", row }                   run an update that stopped partway again
+ *   { kind: "rollback", row, date }           put back the version before the last update (`date`: when that was, in words)
  * ctx = { prefixName, snapshot (the backup setting), appsRunning (fresh from Mud Hut), speech (Mud Hut has `speech-packs`) }.
  * Returns { title, lines, items, options, confirm, cancel, blockedBy }.
  */
@@ -611,7 +670,9 @@ export function dialogModel(req, { prefixName, snapshot = true, appsRunning = []
   const verb = req.kind === "yearly" ? t("Installing") : t("Updating");
   // Only finishing a cut-off update needs the prefix at once (it puts the backup back first); every
   // other run downloads with the apps open and then waits for them to close (Mud Hut 0.3.6+).
-  if (appsRunning?.length && req.kind === "finish") {
+  if (appsRunning?.length && req.kind === "rollback") {
+    m.blockedBy = t("Close {apps} first. Going back needs every Adobe app in “{prefix}” closed.", { apps: joinNames(appsRunning, t), prefix: prefixName });
+  } else if (appsRunning?.length && req.kind === "finish") {
     m.blockedBy = t("Close {apps} first. {verb} needs every Adobe app in “{prefix}” closed.",
                     { apps: joinNames(appsRunning, t), verb, prefix: prefixName });
   }
@@ -621,6 +682,7 @@ export function dialogModel(req, { prefixName, snapshot = true, appsRunning = []
     const size = upToSize(u?.download_bytes, t);
     m.title = t("Update {name}?", { name });
     m.lines.push(t("{name} {a} → {b}, downloaded from Adobe{s}.", { name, a: installedLabel(row), b: targetLabel(u), s: size ? t(" ({s})", { s: size }) : "" }));
+    if (u?.went_back) m.lines.push(t("You went back from this version."));
     m.lines.push(...blockedLines({ ...row, blocked: (row.blocked ?? []).filter((b) => !b.year) }, t));
     if (u?.adopt === true) m.lines.push(t(ADOPT_LINE));
     m.lines.push(workLine(prefixName, false, t));
@@ -638,7 +700,7 @@ export function dialogModel(req, { prefixName, snapshot = true, appsRunning = []
     const total = sizes.every((b) => typeof b === "number" && b > 0) ? upToSize(sizes.reduce((a, b) => a + b, 0), t) : null;
     m.title = t("Update apps in “{prefix}”?", { prefix: prefixName });
     m.picks = appGroups(req.rows).map((a) => ({
-      key: pickKey(a.id), checked: chosen.some((c) => c.id === a.id),
+      key: a.key, checked: chosen.some((c) => c.key === a.key), ...(a.back ? { note: t("You went back from this version") } : {}),
       label: `${a.name} ${a.rows.map((r) => `${installedLabel(r)} → ${targetLabel(r.update)}`).join(", ")}`,
     }));
     if (!chosen.length) m.lines.push(t("Choose at least one app."));
@@ -685,15 +747,32 @@ export function dialogModel(req, { prefixName, snapshot = true, appsRunning = []
     m.lines.push(closedLine(prefixName, false, t));
     m.lines.push(snapshotLine(snapshot, t));
     m.confirm = t("Finish update");
+  } else if (req.kind === "rollback") {
+    const a = installedLabel(row), to = backTarget(row), b = to?.label ?? to?.version ?? "";
+    m.title = t("Go back to {name} {v}?", { name, v: b });
+    m.lines.push(req.date ? t("{name} {a} → {b}, from the copy kept on this computer when it was updated ({date}). Nothing is downloaded.", { name, a, b, date: req.date })
+      : t("{name} {a} → {b}, from the copy kept on this computer. Nothing is downloaded.", { name, a, b }));
+    m.lines.push(t("Your settings, sign-in and the plug-ins you added stay as they are now. {name} {b} may not read settings you changed in {a}.", { name, a, b }));
+    m.lines.push(t("Projects are not touched, but projects saved in {name} {a} might not open in {b}.", { name, a, b }));
+    m.lines.push(closedLine(prefixName, false, t));
+    // A version with a known problem is not offered again anyway.
+    if (!row.installed.blocked_reason) m.lines.push(t("“Update apps” then leaves {name} {a} out until a newer version is available. You can still update to it yourself.", { name, a }));
+    m.confirm = t("Go back to {v}", { v: b });
+    m.canConfirm = !!to;
   }
   return m;
 }
 
 /** What to run when the user confirms the dialog. `choices` = { optionKey: bool }; `installed` = Mud
  *  Hut's rows for the prefix, to tell another installed year of an app from the one confirmed.
- *  -> { op: "update", apps, to, runs? } | { op: "install", app, version, removePrevious: "26.3.0.12" | null, speechPacks, noSpeechPack } */
+ *  -> { op: "rollback", app, snapshot, from, to, label } | { op: "update", apps, to, runs? } | { op: "install", app, version, removePrevious: "26.3.0.12" | null, speechPacks, noSpeechPack } */
 export function dialogAction(req, choices = {}, installed = []) {
   const row = req.row;
+  if (req.kind === "rollback") {
+    // The copy by its id: an app can be installed in two yearly versions, and each has its own.
+    const to = backTarget(row);
+    return to ? { op: "rollback", app: row.id, snapshot: to.snapshot, from: row.installed.version ?? null, to: to.version ?? null, label: to.label ?? to.version } : null;
+  }
   // `mudhut update APP` updates every installed year of the app, and `--to` (which picks one) names one
   // app's build. So when an app has a year the user did not confirm, `runs` has one entry per
   // confirmed install, each with its build; otherwise one run takes them all. The same when an old Mud Hut

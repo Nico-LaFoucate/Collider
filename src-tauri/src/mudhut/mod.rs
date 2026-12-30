@@ -441,7 +441,11 @@ fn update_stream_with(
     if apps.is_empty() {
         return Err(anyhow!("no apps to update"));
     }
-    let s = stream_with(bin, &update_args(prefix, apps, opts), true, on_event)?;
+    terminal(stream_with(bin, &update_args(prefix, apps, opts), true, on_event)?, "update")
+}
+
+/// The terminal `result` or `error` of a run as data (see [`update_stream`]).
+fn terminal(s: Streamed, command: &str) -> anyhow::Result<Value> {
     let exit = s.exit.map(Value::from).unwrap_or(Value::Null);
     if let Some(mut r) = s.result {
         if s.exit != Some(0) {
@@ -457,9 +461,24 @@ fn update_stream_with(
         return Ok(e);
     }
     if s.exit != Some(0) {
-        return Err(anyhow!("mudhut update exited with {} and reported no result", exit_label(s.exit)));
+        return Err(anyhow!("mudhut {command} exited with {} and reported no result", exit_label(s.exit)));
     }
-    Err(anyhow!("mudhut update finished without a result"))
+    Err(anyhow!("mudhut {command} finished without a result"))
+}
+
+/// `mudhut --json rollback --prefix P --app APP --snapshot ID`, STREAMED. The copy is named by its id,
+/// from `check-updates`, so with two yearly versions of an app the right one goes back. The outcome
+/// comes back as data as in [`update_stream`], and like an update it goes on when Collider is closed.
+pub fn rollback_stream(prefix: &str, app: &str, snapshot: &str, mut on_event: impl FnMut(Value)) -> anyhow::Result<Value> {
+    rollback_stream_with(&mudhut_bin(), prefix, app, snapshot, &mut on_event)
+}
+
+fn rollback_stream_with(bin: &str, prefix: &str, app: &str, snapshot: &str, on_event: &mut dyn FnMut(Value)) -> anyhow::Result<Value> {
+    if [prefix, app, snapshot].iter().any(|x| x.trim().is_empty()) {
+        return Err(anyhow!("no prefix, app or kept copy to go back to"));
+    }
+    let args = ["rollback", "--prefix", prefix, "--app", app, "--snapshot", snapshot].map(String::from);
+    terminal(stream_with(bin, &args, true, on_event)?, "rollback")
 }
 
 /// `mudhut remove APP --prefix P [--version Y] [--dry-run]`: the argv after `--json`.
@@ -940,6 +959,15 @@ pub(crate) mod tests {
         run_update(&f, &["premiere", "aftereffects"], &upd_opts(None, false)).0.unwrap();
         assert_eq!(argv(&f), ["--json", "update", "--prefix", "/home/u/Neutron Prefixes/Adobe 2026", "premiere",
                               "aftereffects", "--allow-unverified"], "no --all, no --to");
+    }
+
+    #[test]
+    fn rollback_names_the_copy_and_returns_a_refusal_as_data() {
+        let f = fake_output("{\"event\":\"error\",\"code\":\"app-running\",\"exit\":3,\"message\":\"m\",\"apps_running\":[\"Premiere Pro\"],\"prefix_changed\":false}\n", "", 3);
+        let r = rollback_stream_with(&f.bin, "/home/u/Neutron Prefixes/Adobe 2026", "premiere", "20261229T1-PPRO-27.0.0.40", &mut |_| {}).unwrap();
+        assert_eq!(argv(&f), ["--json", "rollback", "--prefix", "/home/u/Neutron Prefixes/Adobe 2026", "--app", "premiere", "--snapshot", "20261229T1-PPRO-27.0.0.40"]);
+        assert_eq!((&r["ok"], &r["code"], &r["exit"]), (&Value::Bool(false), &Value::from("app-running"), &Value::from(3)));
+        assert!(rollback_stream_with(&f.bin, "/p", "premiere", "", &mut |_| {}).is_err(), "never without the copy's id");
     }
 
     #[test]

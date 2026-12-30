@@ -7,6 +7,7 @@ import {
   ukey, upToSize, downloadDetail, joinNames, majorOf, updateAllPlan, cardView, prefixSummary, readyCount,
   dialogModel, dialogAction, outcomeFromAppResult, outcomeFromTerminal, outcomeFromLastUpdate,
   outcomeFromInstall, outcomeNote, SPEECH_LABEL, SPEECH_HELP, pickRow, rowKey, ykey, outcomeFor, sameYear, newestBuilds, blockedLines, installedProblem,
+  readyUpdates, backTarget, backLabel, outcomeFromRollback, outcomePill, activeUpdate, waitSentence, pickKey,
 } from "./updates-logic.js";
 import { readFileSync } from "node:fs";
 
@@ -90,12 +91,91 @@ test("a version with a known problem: its reason, never the update; an installed
   const m = dialogModel({ kind: "update", row }, { prefixName: "A" });
   assert.match(m.lines[0], /→ 26\.5\.2,/);
   assert.equal(m.lines[1], "Premiere Pro 26.6 has a known problem on Neutron and can't be installed: It crashes at start.");
-  const on = (extra) => installedProblem({ ...row, installed: { ...row.installed, blocked_reason: "It crashes at start.", ...extra } }, "/p q");
-  assert.deepEqual(on({ rollback: true }), {
-    text: "Premiere Pro 26.3.0.12 has a known problem on Neutron: It crashes at start. To go back to the version before, run this in a terminal:",
-    command: "mudhut rollback --prefix '/p q' --app premiere" });
-  assert.deepEqual(on({ rollback: false }), { text: "Premiere Pro 26.3.0.12 has a known problem on Neutron: It crashes at start.", command: null });
-  assert.equal(installedProblem(row, "/p"), null);
+  const on = (extra) => installedProblem({ ...row, installed: { ...row.installed, blocked_reason: "It crashes at start.", ...extra } });
+  const text = "Premiere Pro 26.3.0.12 has a known problem on Neutron: It crashes at start.";
+  assert.deepEqual(on({ rollback: true, rollback_to: BACK }), { text, button: "Go back to Premiere Pro 26.2.2" });
+  assert.deepEqual(on({ rollback: false }), { text, button: null });
+  assert.deepEqual(on({ rollback: true }), { text, button: null }, "a Mud Hut that does not name the version: no button");
+  assert.equal(installedProblem(row), null);
+});
+
+const BACK = { version: "26.2.2.6", label: "26.2.2", snapshot: "20261228T1-PPRO-26.2.2.6", updated_at: "2026-12-28T20:00:00Z" };
+const withBack = (extra = {}) => { const r = premiere(); r.installed = { ...r.installed, label: "26.3", rollback: true, rollback_to: BACK }; return { ...r, ...extra }; };
+
+test("going back: offered only while Mud Hut names a copy it can put back", () => {
+  assert.equal(backLabel(withBack()), "Go back to Premiere Pro 26.2.2");
+  assert.equal(backLabel(premiere()), null);
+  const off = withBack(); off.installed.rollback = false;
+  assert.deepEqual([backTarget(off), backLabel(off), backTarget(undefined)], [null, null, null]);
+});
+
+test("going back: the window says what happens, waits for closed apps and names the copy by its id", () => {
+  const req = { kind: "rollback", row: withBack(), date: "Dec 28, 3:00 PM" };
+  const m = dialogModel(req, { prefixName: "Work" });
+  assert.equal(m.title, "Go back to Premiere Pro 26.2.2?");
+  assert.equal(m.lines[0], "Premiere Pro 26.3 → 26.2.2, from the copy kept on this computer when it was updated (Dec 28, 3:00 PM). Nothing is downloaded.");
+  assert.match(m.lines.join(" "), /settings, sign-in and the plug-ins you added stay.*might not open in 26\.2\.2.*Keep every Adobe app in “Work” closed.*leaves Premiere Pro 26\.3 out/);
+  assert.deepEqual([m.confirm, m.canConfirm, m.blockedBy], ["Go back to 26.2.2", true, null]);
+  assert.equal(dialogModel(req, { prefixName: "Work", appsRunning: ["After Effects"] }).blockedBy,
+    "Close After Effects first. Going back needs every Adobe app in “Work” closed.");
+  const bad = withBack(); bad.installed.blocked_reason = "It crashes.";
+  assert.ok(!dialogModel({ kind: "rollback", row: bad }, { prefixName: "Work" }).lines.some((l) => l.includes("Update apps")), "it can't be installed again");
+  // Another yearly version is installed too: the copy's id says which one goes back.
+  assert.deepEqual(dialogAction(req, {}, [withBack(), withBack()]),
+    { op: "rollback", app: "premiere", snapshot: BACK.snapshot, from: "26.3.0.12", to: "26.2.2.6", label: "26.2.2" });
+  assert.equal(dialogAction({ kind: "rollback", row: premiere() }), null);
+});
+
+test("going back: every way it ends is a plain sentence", () => {
+  const seen = (r) => { const o = outcomeFromRollback(r, { from: "26.3.0.12", to: "26.2.2.6", label: "26.2.2" });
+                        return [outcomePill(o)?.text ?? null, outcomeNote(o, "Premiere Pro", "26.3")]; };
+  assert.deepEqual(seen({ event: "result", ok: true, notes: [] }), ["Back on 26.2.2", null]);
+  assert.deepEqual(seen({ event: "result", ok: true, notes: ["files changed since the update are kept in /p/.mudhut/kept/x (2)"] })[1], "Files you had changed in its folder are kept in /p/.mudhut/kept/x.");
+  const err = (code, extra = {}) => seen({ event: "error", ok: false, code, message: "RAW /home/u", ...extra });
+  assert.deepEqual(err("app-running", { apps_running: ["After Effects", "Bridge"] }), ["Didn't go back", "Premiere Pro wasn't changed. Close After Effects and Bridge first, then try again."]);
+  const codes = ["app-running", "prefix-busy", "installer-running", "update-running", "no-snapshot", "rollback-order", "rollback-changed", "snapshot-linked", "bad-prefix"];
+  const notes = codes.map((c) => err(c)[1]);
+  assert.ok(notes.every((n) => n.startsWith("Premiere Pro wasn't changed. ")), notes.join("\n"));
+  assert.ok(new Set(notes).size >= codes.length - 1);
+  const partway = err("rollback-failed");
+  assert.equal(partway[0], "Going back incomplete");
+  assert.match(partway[1], /may not open until it finishes.*choose “Go back to Premiere Pro 26\.2\.2” again/);
+  assert.match(seen({ event: "result", ok: false, exit: 1 })[1], /doesn't report version 26\.2\.2/);
+  assert.match(err("new-code")[1], /“Copy details” has the reason/);
+  assert.match(seen(null)[1], /didn't work/);
+  assert.ok(![...notes, partway[1], err("new-code")[1]].some((n) => n.includes("RAW")), "Mud Hut's own text is for Copy details");
+});
+
+test("going back: progress in words, on the card and for the other apps, also when another Collider started it", () => {
+  for (const [job, state] of [[{ kind: "rollback", apps: ["premiere"], app: "premiere", stage: "rollback", pct: null, msg: "putting back Premiere Pro 26.2.2.6", locked: true }, {}],
+                              [undefined, { update_in_progress: { command: "rollback", apps: ["premiere"], stage: "rollback", prefix_held: true } }]]) {
+    const ps = { ...pstate([withBack()]), ...state };
+    const v = cardView({ row: withBack(), id: "premiere", pstate: ps, job });
+    assert.deepEqual([v.pills[0].text, v.progress.text, v.progress.pct, v.button.disabled], ["Going back…", "Putting the backup back", null, true]);
+    assert.equal(waitSentence(activeUpdate(job, ps), ps), "Wait until Premiere Pro is back on its previous version.");
+    assert.equal(prefixSummary({ pstate: ps, job }).text, "Putting back Premiere Pro…");
+  }
+});
+
+test("an update the user went back from: a normal single update, but not counted and not ticked", () => {
+  const gone = withBack(); gone.update = { ...gone.update, went_back: true };
+  const ae = { ...premiere(), id: "aftereffects", name: "After Effects", related: ["premiere"] }, ps = premiere(); ps.id = "photoshop"; ps.name = "Photoshop";
+  assert.equal(cardView({ row: gone, id: "premiere", pstate: pstate([gone]) }).button.label, "Update");
+  assert.equal(readyCount({ a: pstate([gone]) }), 0);
+  assert.deepEqual(readyUpdates([gone, ae, ps]).map((r) => r.id), ["aftereffects", "photoshop"]);
+  assert.equal(prefixSummary({ pstate: pstate([gone]) }).dot, "");
+  assert.match(dialogModel({ kind: "update", row: gone }, { prefixName: "A" }).lines[1], /^You went back from this version/);
+  const req = { kind: "all", rows: [gone, ae, ps], excluded: [] };
+  const m = dialogModel(req, { prefixName: "A" });
+  assert.deepEqual(m.picks.map((p) => [p.checked, p.note]), [[false, "You went back from this version"], [true, undefined], [true, undefined]]);
+  assert.ok(!m.lines.some((l) => l.includes("Dynamic Link")), "no advice to take it along");
+  assert.deepEqual(dialogAction(req, {}, req.rows).apps, ["aftereffects", "photoshop"]);
+  assert.deepEqual(dialogAction(req, { [pickKey("premiere", true)]: true }, req.rows).apps, ["premiere", "aftereffects", "photoshop"]);
+  // Two yearly versions: only the one the user went back from is unticked, and the run names the other's build.
+  const y27 = { ...gone, installed: { ...gone.installed, version: "27.0.0.40", year: 2027 }, update: { ...gone.update, to: "27.0.1.4" } };
+  const two = { kind: "all", rows: [premiere(), y27], excluded: [] };
+  assert.deepEqual(dialogModel(two, { prefixName: "A" }).picks.map((p) => p.checked), [true, false]);
+  assert.deepEqual([dialogAction(two, {}, two.rows).apps, dialogAction(two, {}, two.rows).to], [["premiere"], "26.5.2.3"]);
 });
 
 test("card: an update shows the pill and an enabled Update button", () => {

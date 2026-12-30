@@ -348,6 +348,16 @@ export async function updateAdobeApps({ prefix, apps, to = null, noSnapshot = fa
   return await invoke("update_adobe_apps", { prefix, apps, to, noSnapshot, onEvent: channel });
 }
 
+/** "Go back to …" in an app's menu: put back the copy `snapshot` Mud Hut kept before an update (`mudhut rollback`), streaming
+ *  progress ({stage, pct, msg}) to `onEvent`. Resolves with Mud Hut's terminal object as data: the result ({ok, from, to,
+ *  notes}) or the error ({ok:false, code, exit, message, apps_running, prefix_changed}). Rejects only when Mud Hut could not
+ *  run or said nothing. */
+export async function rollbackAdobeApp({ prefix, app, snapshot, onEvent }) {
+  const channel = new Channel();
+  channel.onmessage = (ev) => onEvent?.(ev);
+  return await invoke("rollback_adobe_app", { prefix, app, snapshot, onEvent: channel });
+}
+
 /** "Remove…" in an app's menu: remove one Adobe app from `prefix` with Adobe's own uninstaller
  *  (`mudhut remove`), streaming progress ({stage, pct, msg}) and note events to `onEvent`. `dryRun`:
  *  only what Mud Hut would remove ({ok, dry_run, would_remove:{version, year, dir}, settings_kept}),

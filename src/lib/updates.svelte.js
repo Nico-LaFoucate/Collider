@@ -13,8 +13,8 @@
 // (the 2026-09-18 session bug class). Outcomes go one level further, per (prefix, app id, year): two
 // yearly versions of one app sit side by side in a prefix, and one run can update both.
 
-import { checkAdobeUpdates, updateAdobeApps, installApp, speechPacks, speechPacksSupported } from "$lib/api.js";
-import { ukey, ykey, majorOf, outcomeMajor, outcomeFor as pickOutcome, pickRow, outcomeFromAppResult, outcomeFromTerminal,
+import { checkAdobeUpdates, updateAdobeApps, rollbackAdobeApp, installApp, speechPacks, speechPacksSupported } from "$lib/api.js";
+import { ukey, ykey, majorOf, outcomeMajor, outcomeFor as pickOutcome, pickRow, outcomeFromAppResult, outcomeFromTerminal, outcomeFromRollback,
          outcomeFromInstall, speechFromInstall, speechFromUpdate, nextProgress, progressNote, isTechnical, joinNames, targetLabel, activeUpdate, waitSentence, newestBuilds } from "$lib/updates-logic.js";
 import { speechOutcome } from "$lib/speech-packs.js";
 import { t } from "$lib/i18n";
@@ -336,6 +336,35 @@ async function runOne(prefix, { apps, to, noSnapshot }) {
     }
     return null;
   }
+}
+
+/**
+ * "Go back to …" (`mudhut rollback`), confirmed by the user: a job on the prefix like an update, which Mud Hut holds from the
+ * start. How it ended is that install's outcome; Mud Hut's own texts go into "Copy details".
+ *   snapshot  the kept copy, so the right yearly version goes back
+ *   from, to  the builds, and `label` the version the user saw
+ */
+export async function runRollback({ prefix, app, snapshot, from = null, to = null, label = null }) {
+  if (upd.jobs[prefix] || !snapshot) return null;
+  const major = majorOf(from ?? to);
+  clearOutcomes(prefix, app, major);
+  delete upd.outcomes[ukey(prefix, app)];
+  upd.jobs[prefix] = { kind: "rollback", apps: [app], app, stage: "rollback", pct: null, msg: "", label: null, locked: true };
+  let o;
+  try {
+    const r = await rollbackAdobeApp({ prefix, app, snapshot, onEvent: (ev) => { if (ev.event === "progress") track(prefix, { ...ev, pct: null }); } });
+    if (r?.ok !== true) noteDetail(`Going back with ${app} (${r?.code ?? "no code"}): ${r?.message ?? "no message"}`);
+    o = outcomeFromRollback(r, { from, to, label });
+  } catch (e) {
+    noteDetail(`Going back with ${app}: ${e}`);
+    o = outcomeFromRollback(null, { from, to, label });
+  } finally {
+    delete upd.jobs[prefix];
+  }
+  record(prefix, app, o, major);
+  await check([prefix], { offline: true, partial: true });
+  hooks.prefixChanged(prefix);
+  return o;
 }
 
 const nameOf = (prefix, id) => upd.prefixes[prefix]?.apps?.find((a) => a?.id === id)?.name ?? id;

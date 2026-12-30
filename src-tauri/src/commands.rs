@@ -733,6 +733,26 @@ pub async fn remove_adobe_app(
     .map_err(estr)?
 }
 
+/// "Go back to …" in an app's menu: put back the copy `snapshot` Mud Hut kept before an update
+/// (`mudhut rollback`, see mudhut::rollback_stream), streaming its events to `on_event`. Resolves with
+/// Mud Hut's terminal object as data (`result`, or `error` with `ok:false`).
+#[tauri::command]
+pub async fn rollback_adobe_app(
+    prefix: String,
+    app: String,
+    snapshot: String,
+    on_event: tauri::ipc::Channel<Value>,
+) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::mudhut::rollback_stream(&prefix, &app, &snapshot, |ev| {
+            let _ = on_event.send(ev);
+        })
+        .map_err(estr)
+    })
+    .await
+    .map_err(estr)?
+}
+
 /// Whether the installed Mud Hut has `speech-packs`; `false` hides everything about language packs.
 #[tauri::command]
 pub async fn speech_packs_supported() -> Result<bool, String> {

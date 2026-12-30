@@ -8,7 +8,7 @@
   import { logs, openLogFor } from "$lib/logs.svelte.js";
   import { logFor, showLog } from "$lib/log-sessions.js";
   import { upd, outcomeFor } from "$lib/updates.svelte.js";
-  import { cardView, pickRow, installedProblem } from "$lib/updates-logic.js";
+  import { cardView, pickRow, installedProblem, backLabel, activeUpdate, waitSentence } from "$lib/updates-logic.js";
   import { removableRow, removeVersion } from "$lib/app-remove.js";
   import { speechRow } from "$lib/speech-packs.js";
   import SpeechNote from "$lib/SpeechNote.svelte";
@@ -61,7 +61,7 @@
 
   // --- Adobe app update for this app in this prefix: Mud Hut's row, rendered (updates-logic.js).
   const urow = $derived(pickRow(upd.prefixes[prefix]?.apps, app));
-  const problem = $derived(installedProblem(urow, prefix, $tr));   // the installed version is one with a known problem
+  const problem = $derived(installedProblem(urow, $tr));   // the installed version is one with a known problem
   const uv = $derived(cardView({
     row: urow, id: app.id, name: app.name, pstate: upd.prefixes[prefix], job: upd.jobs[prefix],
     outcome: outcomeFor(prefix, app.id, urow), appRunning: running || busy, neutronBusy,
@@ -183,6 +183,17 @@
     if (speechOf) onspeech?.(speechOf, removeVersion(upd.prefixes[prefix]?.apps, speechOf));
   }
 
+  // "Go back to Premiere Pro 27.0.0": while Mud Hut has a copy it can put back over this install.
+  const back = $derived(backLabel(urow, $tr));
+  const backWait = $derived.by(() => {
+    const act = activeUpdate(upd.jobs[prefix], upd.prefixes[prefix]);
+    return act ? waitSentence(act, upd.prefixes[prefix], $tr) : neutronBusy ? $tr("Wait for the Neutron update to finish.") : null;
+  });
+  function goBack() {
+    menuOpen = false;
+    onupdate?.("rollback", urow);
+  }
+
   // The menu opens from the ▾ button, the Running button, or a right-click anywhere on the card
   // (what a tester tried first). Selectable text keeps the desktop's own menu (Copy). It opens
   // only when its button could: not while launching, updating or streaming a log.
@@ -301,7 +312,7 @@
     </div>
   {/if}
   {#if uv.note}<div class="card-note {uv.noteCls}">{uv.note}</div>{/if}
-  {#if problem && !uv.progress}<div class="card-note warn">{problem.text}{#if problem.command}<br /><span class="sel">{problem.command}</span>{/if}</div>{/if}
+  {#if problem && !uv.progress}<div class="card-note warn">{problem.text}{#if problem.button}<button class="note-btn" disabled={!!backWait} title={backWait ?? ""} onclick={goBack}>{problem.button}</button>{/if}</div>{/if}
   {#if !uv.progress}<SpeechNote {prefix} id={app.id} row={urow} />{/if}
   {#if uv.log}<div class="card-log">{$tr('Log:')} <span class="sel">{uv.log}</span></div>{/if}
 
@@ -321,6 +332,9 @@
           {#if speechOf}
             <button class="menu-item" onclick={openSpeech}>{$tr("Speech to Text languages…")}</button>
           {/if}
+          {#if back}
+            <button class="menu-item" disabled={!!backWait} title={backWait ?? ""} onclick={goBack}>{back}…</button>
+          {/if}
           <button class="menu-item danger" onclick={onForceQuit}>{$tr("Force quit {name}", { name: app.name })}</button>
         </div>
       {:else if !running && menuOpen}
@@ -328,6 +342,9 @@
           <button class="menu-item" onclick={openLogWindow}>{$tr("Launch with log…")}</button>
           {#if speechOf}
             <button class="menu-item" onclick={openSpeech}>{$tr("Speech to Text languages…")}</button>
+          {/if}
+          {#if back}
+            <button class="menu-item" disabled={!!backWait} title={backWait ?? ""} onclick={goBack}>{back}…</button>
           {/if}
           {#if removeRow}
             <button class="menu-item danger" onclick={openRemove}>{$tr("Remove…")}</button>
@@ -400,6 +417,7 @@
   .menu { position: fixed; left: 0; top: 0; min-width: 170px; width: max-content; max-width: calc(100vw - 16px); box-sizing: border-box; background: #1a1a20; border: 1px solid rgba(255,255,255,0.1); border-radius: 9px; padding: 4px; z-index: 10; box-shadow: 0 8px 24px -8px rgba(0,0,0,0.7); }
   .menu-item { display: block; width: 100%; padding: 8px 10px; border-radius: 6px; border: none; background: transparent; color: #e8e8ec; font-size: 12px; text-align: left; cursor: pointer; }
   .menu-item:hover { background: rgba(255,255,255,0.06); }
+  .menu-item:disabled { opacity: 0.45; cursor: default; background: transparent; }
   .menu-item.danger { color: #ff9b9b; }
   .menu-item.danger:hover { background: rgba(226,75,74,0.14); }
 
@@ -415,6 +433,10 @@
   .card-note { font-size: 10.5px; color: rgba(255,255,255,0.55); margin-bottom: 10px; line-height: 1.45; }
   .card-note.warn { color: #f2c374; }
   .card-note.bad { color: #ff9b9b; }
+  .note-btn { display: block; margin-top: 6px; padding: 5px 10px; border-radius: 7px; border: 1px solid rgba(255,255,255,0.16);
+              background: rgba(255,255,255,0.05); color: #e8e8ec; font-size: 11.5px; cursor: pointer; }
+  .note-btn:hover:not(:disabled) { background: rgba(255,255,255,0.1); }
+  .note-btn:disabled { opacity: 0.45; cursor: default; }
   .card-note.lock-note { margin: 8px 0 0; }
   .card-log { font-size: 10px; color: rgba(255,255,255,0.4); margin: -6px 0 10px; word-break: break-all; }
   .card-log .sel { user-select: text; -webkit-user-select: text; color: rgba(255,255,255,0.6); }

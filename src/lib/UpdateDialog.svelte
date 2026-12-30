@@ -50,7 +50,7 @@
         {#each m.picks as p (p.key)}
           <label class="ud-opt">
             <input type="checkbox" checked={p.checked} onchange={(e) => (choices[p.key] = e.currentTarget.checked)} />
-            <span>{p.label}</span>
+            <span>{p.label}{#if p.note}<span class="ud-help">{p.note}</span>{/if}</span>
           </label>
         {/each}
         {#if m.picks.length > 2}

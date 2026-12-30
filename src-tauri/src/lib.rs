@@ -72,6 +72,7 @@ pub fn run() {
             // Adobe app updates (Mud Hut check-updates / update)
             commands::check_adobe_updates,
             commands::update_adobe_apps,
+            commands::rollback_adobe_app,
             commands::remove_adobe_app,
             commands::speech_packs_supported,
             commands::speech_packs,
