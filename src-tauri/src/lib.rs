@@ -43,6 +43,7 @@ pub fn run() {
             commands::apply_display_fix,
             commands::fonts_check,
             commands::fonts_repair,
+            commands::close_prefix,
             // generic per-app surface (multi-app widgets)
             commands::list_apps,
             commands::launch_app,

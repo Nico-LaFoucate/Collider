@@ -449,6 +449,13 @@ pub fn fonts_repair(prefix: &str) -> anyhow::Result<Value> {
     run_json(&["fonts", "repair", "--prefix", prefix])
 }
 
+/// Prefixes tab, Close all: `neutron teardown --prefix <p>` asks the open apps to close, so they can save, then ends
+/// what is left running. The answer comes back as the CLI gives it, a refusal too: `{ok: false, reason, still_alive?,
+/// setup_running?}` names an app that is still open, maybe asking to save; nothing is killed then. Never --force here.
+pub fn prefix_close(prefix: &str) -> anyhow::Result<Value> {
+    Ok(run_json_verdict(&["teardown", "--prefix", prefix])?.1)
+}
+
 /// Provision a prefix, streaming progress.
 ///
 /// `neutron --json --progress prefix provision <p>` emits newline-delimited events
@@ -901,6 +908,20 @@ esac"#);
         }
         assert!(prefix_forget("/p/open").unwrap_err().to_string().contains("still running"));
         assert!(cli.calls().iter().all(|c| c.starts_with("--json prefix remove --if-missing --yes /p/")), "{:?}", cli.calls());
+    }
+
+    /// Close all: never --force, and a refusal comes back with the apps that are still open.
+    #[test]
+    fn close_everything_never_forces_and_hands_a_refusal_on() {
+        let cli = FakeNeutron::new(r#"case "$*" in
+"--json teardown --prefix /p/A") echo '{"ok":true,"torn_down":true,"killed":3}' ;;
+"--json teardown --prefix /p/open") echo '{"ok":false,"still_alive":["AfterFX.exe"],"reason":"AfterFX.exe is still open."}'; exit 3 ;;
+*) exit 9 ;;
+esac"#);
+        assert_eq!(prefix_close("/p/A").unwrap()["ok"], true);
+        let open = prefix_close("/p/open").unwrap();
+        assert_eq!((open["ok"].as_bool(), open["still_alive"][0].as_str()), (Some(false), Some("AfterFX.exe")));
+        assert_eq!(cli.calls(), ["--json teardown --prefix /p/A", "--json teardown --prefix /p/open"]);
     }
 
     /// A fake `neutron` that answers like the CLI: `uninstall` without --yes is refused with the plan,

@@ -1,0 +1,27 @@
+name: Feature request
+description: Something you'd like Collider to do.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This form is for the Collider app itself: its window, pages and buttons. Ideas for how the Adobe apps run go to [Neutron's Issues](https://github.com/Nico-LaFoucate/Neutron/issues/new/choose). Please ask for one thing per issue.
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like
+      description: What Collider should do, and where you'd expect to find it.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: What would it help you with
+      description: What you're trying to do today, and how you work around it.
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: A screenshot or a sketch, if it helps.

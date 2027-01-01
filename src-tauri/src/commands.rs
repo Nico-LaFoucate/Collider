@@ -370,6 +370,12 @@ pub async fn fonts_repair(prefix: String) -> Result<Value, String> {
     off_main(move || crate::neutron::fonts_repair(&prefix).map_err(estr)).await
 }
 
+/// Close everything that runs in a prefix. Up to half a minute while the apps save.
+#[tauri::command]
+pub async fn close_prefix(prefix: String) -> Result<Value, String> {
+    off_main(move || crate::neutron::prefix_close(&prefix).map_err(estr)).await
+}
+
 // ---------------------------------------------------------------------------
 // Generic per-app launch surface — Collider's multi-app widgets call these.
 // ---------------------------------------------------------------------------

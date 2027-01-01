@@ -5,7 +5,7 @@
            importIconSet, versions, neutronSetup, neutronUninstall, neutronUninstallPlan, appimagePath,
            mudhutApps, installApp, installTarget, workingPrefix,
            listPrefixes, discoverPrefixes, addPrefix, removePrefix, renamePrefix,
-           selectPrefix, provisionPrefix, fontsCheck, fontsRepair, programsInstall, programsDotnet, chooseFolder,
+           selectPrefix, provisionPrefix, fontsCheck, fontsRepair, closePrefix, programsInstall, programsDotnet, chooseFolder,
            programsPrefixTarget, createProgramsPrefix, openPrefixTool, trashPrefix, forgetMissingPrefix } from "$lib/api.js";
   import AppCard from "$lib/AppCard.svelte";
   import LogHost from "$lib/LogHost.svelte";
@@ -164,6 +164,8 @@
   let confirmTrash = $state(null);
   let trashing = $state(null);
   let confirmForget = $state(null);   // a prefix whose folder is missing
+  let confirmClose = $state(null);    // the prefix whose Close all is being confirmed
+  let closing = $state(null);         // path of the prefix being closed
   let prefixMsg = $state(null);
   let info = $state(null);        // prefix info result (shared across cards)
   let health = $state(null);      // doctor result
@@ -777,6 +779,23 @@
   async function recheckFonts(path) {
     try { fonts[path] = await fontsCheck(path); }
     catch (e) { prefixMsg = String(e); }
+  }
+
+  // Close all: the engine asks the apps first and leaves one open that is still asking to save; Collider says which.
+  async function closeEverything(p) {
+    confirmClose = null; closing = p.path; prefixMsg = null;
+    try {
+      const r = await closePrefix(p.path);
+      prefixMsg = r.ok
+        ? (r.already_clean ? t("Nothing was running in {name}.", { name: p.name }) : t("Everything in {name} is closed.", { name: p.name }))
+        : r.still_alive?.length && !r.setup_running
+          ? t("Still open in {name}: {apps}. If an app asks you to save your work, answer it, then try again.",
+              { name: p.name, apps: joinComma(r.still_alive, $locale) })
+          : (r.reason ?? t("Not everything in {name} could be closed.", { name: p.name }));
+      await recheckFonts(p.path);              // its Repair waits for the apps to be closed
+      if (p.path === prefix) await refresh();  // so do the cards
+    } catch (e) { prefixMsg = String(e); }
+    finally { closing = null; }
   }
 
   function openPrefixes() { view = "prefixes"; prefixMsg = null; loadPrefixes(); }
@@ -1453,6 +1472,9 @@
                       onclick={() => recheckFonts(p.path)}>{$tr('Check fonts')}</button>
             {/if}
             {#if p.valid}
+              <button class="ghost sm" disabled={closing !== null || provisioning !== null || repairingFonts !== null || trashing !== null || !!plock}
+                      title={plock ?? $tr("Close every app and background program in this prefix")}
+                      onclick={() => (confirmClose = p)}>{closing === p.path ? $tr("Closing…") : $tr("Close all")}</button>
               <button class="ghost sm" disabled={!!plock || trashing !== null}
                       title={plock ?? $tr("Wine's own settings for this prefix (winecfg)")}
                       onclick={() => prefixTool(p.path, "winecfg")}>{$tr('Wine configuration')}</button>
@@ -2120,6 +2142,19 @@
         <div class="modal-actions">
           <button class="ghost-btn danger" onclick={() => removeToTrash(confirmTrash.path)}>{$tr('Move to trash')}</button>
           <button class="primary" onclick={() => (confirmTrash = null)}>{$tr('Cancel')}</button>
+        </div>
+      </div>
+    </div>
+  {/if}
+
+  {#if confirmClose}
+    <div class="modal-back">
+      <div class="modal" role="alertdialog" aria-labelledby="close-all-h">
+        <div class="modal-h" id="close-all-h">{$tr('Close everything in {name}?', { name: confirmClose.name })}</div>
+        <div class="modal-p">{$tr("Open apps are asked to close first, so you can save your work. Then everything still running in the background is closed too, including renders and plugin helpers.")}</div>
+        <div class="modal-actions">
+          <button class="primary" onclick={() => closeEverything(confirmClose)}>{$tr('Close all')}</button>
+          <button class="ghost-btn" onclick={() => (confirmClose = null)}>{$tr('Cancel')}</button>
         </div>
       </div>
     </div>

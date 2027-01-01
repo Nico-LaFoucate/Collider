@@ -354,3 +354,35 @@ test("closing Collider asks first while a language is being removed", async () =
   job.resolve(last("remove")); await done;
   assert.equal(close(), false);
 });
+
+test("Close all asks first, closes that prefix and re-reads its fonts and cards", async () => {
+  const { c } = await start(["confirmClose", "closing", "closeEverything", "prefixMsg", "prefixes", "openPrefixes"], { closePrefix: () => ({ ok: true, killed: 4 }) });
+  c.openPrefixes(); await settle();
+  const a = c.prefixes.find((p) => p.path === A);
+  const fonts = named("fontsCheck").length, apps = named("listApps").length;
+  await c.closeEverything(a); await settle();
+  assert.deepEqual(named("closePrefix"), [["closePrefix", A]]);
+  assert.equal(c.prefixMsg, "Everything in Adobe is closed.");
+  assert.equal(c.closing, null);
+  assert.ok(named("fontsCheck").length > fonts);
+  assert.ok(named("listApps").length > apps);
+});
+
+test("Close all: an app that stays open is named, a refusal keeps the engine's words", async () => {
+  const { c } = await start(["closeEverything", "prefixMsg", "prefixes", "openPrefixes", "closing"]);
+  c.openPrefixes(); await settle();
+  const b = c.prefixes.find((p) => p.path === B);
+  fake.on.closePrefix = () => ({ ok: false, still_alive: ["AfterFX.exe"], reason: "(--force ends it without saving.)" });
+  await c.closeEverything(b);
+  assert.equal(c.prefixMsg, "Still open in Adobe 2026: AfterFX.exe. If an app asks you to save your work, answer it, then try again.");
+  fake.on.closePrefix = () => ({ ok: false, setup_running: true, reason: "This prefix is being set up." });
+  await c.closeEverything(b);
+  assert.equal(c.prefixMsg, "This prefix is being set up.");
+  fake.on.closePrefix = () => ({ ok: true, already_clean: true, killed: 0 });
+  await c.closeEverything(b);
+  assert.equal(c.prefixMsg, "Nothing was running in Adobe 2026.");
+  fake.on.closePrefix = () => { throw new Error("no CLI"); };
+  await c.closeEverything(b);
+  assert.match(c.prefixMsg, /no CLI/);
+  assert.equal(c.closing, null);
+});

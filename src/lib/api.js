@@ -160,6 +160,12 @@ export async function fontsRepair(prefix) {
   return await invoke("fonts_repair", { prefix });
 }
 
+/** Close everything that runs in `prefix` (`neutron teardown`): {ok, killed, already_clean?}, or {ok: false, reason,
+ *  still_alive?} when an app stayed open (it may be asking to save) or a setup runs there. Nothing is forced. */
+export async function closePrefix(prefix) {
+  return await invoke("close_prefix", { prefix });
+}
+
 /** Apply the DS.DisableDirectXDisplay fix. Idempotent. Throws on exit 3 (Premiere running). */
 export async function applyDisplayFix(prefix) {
   return await invoke("apply_display_fix", { prefix });
