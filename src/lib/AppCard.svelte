@@ -5,6 +5,7 @@
   // color via --acrgb. Wired to the generic per-app command surface.
   import { launchApp, isAppAlive, cleanExitApp, forceQuitApp, adoptApp, currentStepApp } from "$lib/api.js";
   import { onDestroy, onMount } from "svelte";
+  import { watchAway, takeBack } from "$lib/app-watch.js";
   import { logs, openLogFor } from "$lib/logs.svelte.js";
   import { logFor, showLog } from "$lib/log-sessions.js";
   import { upd, outcomeFor, speechNoteFor } from "$lib/updates.svelte.js";
@@ -45,6 +46,7 @@
   let menuOpen = $state(false);
   let pollTimer = null;
   let gone = false;    // this card is no longer on screen
+  let watched = null;  // [id, prefix] the poll is about
   // "Launch with log…": its window belongs to the page (logs.svelte.js), so it survives a visit to another tab. This
   // card only reads it. logLive: its launch is starting or running.
   const log = $derived(logFor(logs.list, prefix, app.id));
@@ -85,6 +87,7 @@
   // first, or an app launched from here shows "Launch" again after a visit to another tab.
   let asked = $state(false);
   onMount(async () => {
+    takeBack(app.id, prefix);
     try {
       const s = await currentStepApp(app.id, prefix);
       if (s?.step === "Running" && !busy && step.step === "Idle") { step = s; startPolling(); }
@@ -124,7 +127,8 @@
   // when the app is still open in another process (a second copy or a launcher ended): keep watching.
   function startPolling() {
     stopPolling();
-    if (gone) return;   // the answer came after the user left the tab
+    watched = [app.id, prefix];
+    if (gone) return watchAway(...watched);   // the answer came after the user left the tab
     pollTimer = setInterval(async () => {
       try {
         if (!(await isAppAlive(app.id, prefix))) {
@@ -309,7 +313,7 @@
 
   const menuStyle = $derived(menuPos ? `left: ${menuPos.left}px; top: ${menuPos.top}px;` : "visibility: hidden;");
 
-  onDestroy(() => { gone = true; stopPolling(); });
+  onDestroy(() => { gone = true; if (pollTimer) watchAway(...watched); stopPolling(); });
 </script>
 
 <svelte:window onpointerdown={onWindowPointerDown} onkeydown={onWindowKeydown} />

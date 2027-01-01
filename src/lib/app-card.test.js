@@ -11,7 +11,8 @@ const app = (extra = {}) => ({ id: "photoshop", name: "Photoshop", accent: "#31a
 const EXPOSE = ["step", "running", "buttonLabel", "onLaunch", "onForceQuit"];
 const named = (name) => fake.calls.filter((c) => c[0] === name);
 
-beforeEach(() => { fake.calls.length = 0; fake.on = { currentStepApp: () => idle }; });
+const { takeBack } = await store("app-watch.js");
+beforeEach(() => { takeBack("photoshop", P); fake.calls.length = 0; fake.on = { currentStepApp: () => idle }; });
 
 test("the watched process ended but the app is still open: the card stays Running and keeps watching", async (ctx) => {
   ctx.mock.timers.enable({ apis: ["setInterval"] });
@@ -44,20 +45,47 @@ test("a card shown again takes up the app it launched before", async (ctx) => {
   await settle();
   await first.c.onLaunch();
   first.unmount();                                    // the user opens another tab
-  ctx.mock.timers.tick(3000); await settle();
-  assert.equal(named("isAppAlive").length, 0, "a card that is gone polls nothing");
+  ctx.mock.timers.tick(1500); await settle();
+  assert.equal(named("isAppAlive").length, 1, "the app is still watched, once");
   // Back: the app list still says "not running", from before the launch.
   const again = await mount({ app: app(), prefix: P }, EXPOSE);
   await settle();
   assert.deepEqual(named("currentStepApp").at(-1), ["currentStepApp", "photoshop", P]);
   assert.equal(again.c.buttonLabel, "Running");
   ctx.mock.timers.tick(1500); await settle();
-  assert.equal(named("isAppAlive").length, 1);
+  assert.equal(named("isAppAlive").length, 2, "by the card alone");
   assert.equal(named("adoptApp").length, 0);
   again.unmount();
 });
 
-test("a card closed during its launch leaves no poll behind", async (ctx) => {
+test("an app closed while another tab is open is still cleaned up after, once (Collider issue 9)", async (ctx) => {
+  ctx.mock.timers.enable({ apis: ["setInterval"] });
+  let alive = true, next = running(11);
+  fake.on = { ...fake.on, launchApp: () => running(10), isAppAlive: () => alive, cleanExitApp: () => next };
+  const card = await mount({ app: app(), prefix: P }, EXPOSE);
+  await settle();
+  await card.c.onLaunch();
+  card.unmount();                                     // Prefixes is opened
+  ctx.mock.timers.tick(1500); await settle();
+  assert.equal(named("cleanExitApp").length, 0, "it is open");
+  alive = false;
+  ctx.mock.timers.tick(1500); await settle();
+  assert.deepEqual(named("cleanExitApp"), [["cleanExitApp", "photoshop", P]]);
+  next = idle;                                        // the copy that took over is closed too
+  ctx.mock.timers.tick(1500); await settle();
+  ctx.mock.timers.tick(9000); await settle();
+  assert.equal(named("cleanExitApp").length, 2, "then nothing is left to watch");
+});
+
+test("a card that never ran its app hands nothing over", async (ctx) => {
+  ctx.mock.timers.enable({ apis: ["setInterval"] });
+  const card = await mount({ app: app(), prefix: P }, EXPOSE);
+  await settle(); card.unmount();
+  ctx.mock.timers.tick(3000); await settle();
+  assert.equal(named("isAppAlive").length, 0);
+});
+
+test("a card closed during its launch: the app is watched without it", async (ctx) => {
   ctx.mock.timers.enable({ apis: ["setInterval"] });
   const launch = deferred();
   fake.on = { ...fake.on, launchApp: () => launch.promise, isAppAlive: () => true };
@@ -67,8 +95,8 @@ test("a card closed during its launch leaves no poll behind", async (ctx) => {
   card.unmount();
   launch.resolve(running(10));
   await done;
-  ctx.mock.timers.tick(3000); await settle();
-  assert.equal(named("isAppAlive").length, 0);
+  ctx.mock.timers.tick(1500); await settle();
+  assert.equal(named("isAppAlive").length, 1);
 });
 
 test("with no session of its own, a card still takes up the app the list says is open", async (ctx) => {

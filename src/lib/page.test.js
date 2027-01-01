@@ -368,6 +368,28 @@ test("Close all asks first, closes that prefix and re-reads its fonts and cards"
   assert.ok(named("listApps").length > apps);
 });
 
+test("Repair fonts waits for the apps: the Prefixes tab looks again until they are closed, and only then", async (ctx) => {
+  ctx.mock.timers.enable({ apis: ["setInterval"] });
+  const { c } = await start(["fonts", "openPrefixes", "view"]);
+  let open = ["AfterFX.exe"];
+  fake.on.fontsCheck = (p) => ({ status: "bad", apps_running: p === A ? open : [] });
+  c.openPrefixes(); await settle();
+  const asked = () => named("fontsCheck").filter((x) => x[1] === A).length;
+  const first = asked();
+  ctx.mock.timers.tick(3000); await settle();
+  assert.equal(asked(), first + 1);
+  assert.deepEqual(c.fonts[A].apps_running, ["AfterFX.exe"]);
+  c.view = "apps"; await settle();
+  ctx.mock.timers.tick(6000); await settle();
+  assert.equal(asked(), first + 1, "not while another tab is open");
+  c.view = "prefixes"; await settle();
+  open = [];
+  ctx.mock.timers.tick(3000); await settle();
+  assert.deepEqual(c.fonts[A].apps_running, [], "the button is free");
+  ctx.mock.timers.tick(9000); await settle();
+  assert.equal(asked(), first + 2, "nothing left to wait for");
+});
+
 test("Close all: an app that stays open is named, a refusal keeps the engine's words", async () => {
   const { c } = await start(["closeEverything", "prefixMsg", "prefixes", "openPrefixes", "closing"]);
   c.openPrefixes(); await settle();

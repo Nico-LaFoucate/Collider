@@ -781,6 +781,27 @@
     catch (e) { prefixMsg = String(e); }
   }
 
+  // Repair waits for the apps to be closed: while one is open, look again, or the button stays gray after the user has
+  // closed it. Only while the tab shows it, and not under an action that reads the fonts itself.
+  const waitingForApps = $derived(view === "prefixes" && prefixes.some((p) => p.valid && fonts[p.path]?.apps_running?.length));
+  $effect(() => {
+    if (!waitingForApps) return;
+    let asking = false;
+    const timer = setInterval(async () => {
+      if (asking) return;
+      asking = true;
+      for (const { path, valid } of prefixes) {
+        if (!valid || !fonts[path]?.apps_running?.length) continue;
+        try {
+          const now = await fontsCheck(path);
+          if (!repairingFonts && !closing && !provisioning) fonts[path] = now;
+        } catch (_) { /* the next look may work */ }
+      }
+      asking = false;
+    }, 3000);
+    return () => clearInterval(timer);
+  });
+
   // Close all: the engine asks the apps first and leaves one open that is still asking to save; Collider says which.
   async function closeEverything(p) {
     confirmClose = null; closing = p.path; prefixMsg = null;
